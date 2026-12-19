@@ -22,11 +22,11 @@ ENV PRELOAD_MODELS=1 \
     TTA_ENABLED=1 \
     INCONCLUSIVE_BELOW=60
 
-# Baked credentials (demo build) — env vars me DATABASE_URL/GROQ_API_KEY
-# set hote hi ye override ho jate hain (docker run -e wins over ENV).
-ENV DATABASE_URL="postgresql://neondb_owner:npg_XluRnyLG3cb9@ep-quiet-leaf-b3jusioq-pooler.c-4.ap-southeast-1.aws.neon.tech/neondb?sslmode=require" \
-    GROQ_API_KEY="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" \
-    JWT_SECRET="medai-fyp-secret-change-in-production-2026"
+# Secrets are NEVER baked into the image. Set these in the hosting dashboard
+# (Back4App → App → Settings → Environment Variables):
+#   DATABASE_URL, GROQ_API_KEY, JWT_SECRET (32+ chars),
+#   ADMIN_USERNAME, ADMIN_PASSWORD (12+ chars), GMAIL_USER, GMAIL_APP_PASSWORD
+# The app refuses to start without JWT_SECRET.
 
 # Back4App/Render dynamic PORT dete hain; local pe 8000 default
 ENV PORT=8000

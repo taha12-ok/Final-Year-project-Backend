@@ -16,6 +16,22 @@ Solution:
        UI warning, aur report me extra note.
 
 Ye file backend ke run_inference se call hoti hai.
+
+IMPORTANT — current status (Dec 2026 audit):
+  The Kaggle notebook learned T < 1 for all three models (fracture 0.47,
+  brain 0.59, kidney 0.29). T < 1 SHARPENS confidence; it comes from training
+  with label_smoothing=0.05, which makes the raw softmax under-confident on the
+  validation set. Because sharpening makes out-of-domain images look even more
+  certain, production applies a floor of T = 1.0 by default — which means the
+  deployed confidence is the RAW softmax (no calibration).
+
+  CALIBRATION_MODE env:
+    "floor"   (default) T = max(1, learned)  → effectively uncalibrated today
+    "learned" T = learned value (0.05–5)     → true temperature scaling
+    "off"     T = 1.0
+  The honest fix is to retrain without label smoothing (or keep it and use
+  "learned") and report ECE before/after. Until then, do not call the
+  confidence "calibrated".
 """
 
 from __future__ import annotations
@@ -52,21 +68,40 @@ def load_temperatures(force: bool = False) -> Dict[str, Any]:
     return _temp_cache or {}
 
 
-def get_temperature(model_type: str) -> float:
-    """Model ka learned temperature (na mile to 1.0 = no change).
+CALIBRATION_MODE = os.getenv("CALIBRATION_MODE", "floor").strip().lower()
 
-    Floor 1.0: T < 1 confidence SHARPEN karta hai (zyada sure dikhata hai).
-    Validation-set pe tune hua T < 1 OOD (bahar ki) images pe overconfidence
-    badhata hai — isliye kabhi sharpen nahi karte, sirf soften (T >= 1).
-    """
+
+def get_learned_temperature(model_type: str) -> float:
+    """Temperature exactly as learned in the notebook (1.0 if missing)."""
     data = load_temperatures()
     entry = data.get(model_type) or {}
-    t = entry.get("temperature", 1.0)
     try:
-        t = float(t)
+        return float(entry.get("temperature", 1.0))
     except (TypeError, ValueError):
-        t = 1.0
+        return 1.0
+
+
+def get_temperature(model_type: str) -> float:
+    """Temperature actually APPLIED at inference — see CALIBRATION_MODE above."""
+    t = get_learned_temperature(model_type)
+    if CALIBRATION_MODE == "off":
+        return 1.0
+    if CALIBRATION_MODE == "learned":
+        return max(0.05, min(5.0, t))
+    # "floor": never sharpen (T < 1 would make OOD images look more certain)
     return max(1.0, min(5.0, t))
+
+
+def calibration_info(model_type: str) -> Dict[str, Any]:
+    """What the API reports about calibration — honest about what was applied."""
+    applied = get_temperature(model_type)
+    learned = get_learned_temperature(model_type)
+    return {
+        "temperature": applied,
+        "learned_temperature": learned,
+        "mode": CALIBRATION_MODE,
+        "calibrated": abs(applied - 1.0) > 1e-6,
+    }
 
 
 def calibrated_softmax(logits: np.ndarray, temperature: float) -> np.ndarray:

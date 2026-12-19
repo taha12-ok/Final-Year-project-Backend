@@ -1,12 +1,9 @@
+# Full / development stack = production stack (requirements-free.txt)
+# + PyTorch engine (ENGINE=torch) for local experiments and Grad-CAM.
+# Production (Back4App, Dockerfile.free) installs only requirements-free.txt.
+-r requirements-free.txt
 --extra-index-url https://download.pytorch.org/whl/cpu
-fastapi==0.104.1
-uvicorn[standard]==0.24.0
-python-multipart==0.0.6
 torch==2.6.0+cpu
 torchvision==0.21.0+cpu
-pillow==10.4.0
-numpy==2.1.0
-python-dotenv==1.0.0
-reportlab==4.0.7
 opencv-python-headless==4.8.1.78
 grad-cam==1.5.5

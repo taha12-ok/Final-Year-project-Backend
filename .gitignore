@@ -13,3 +13,6 @@ test_*.png
 # never commit credentials
 kaggle.json
 access_token
+.pytest_cache/
+.venv/
+venv/

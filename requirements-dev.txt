@@ -1,0 +1,2 @@
+# Test dependencies (run: pip install -r requirements-free.txt -r requirements-dev.txt && pytest)
+pytest==8.3.4

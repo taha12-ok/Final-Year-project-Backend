@@ -24,7 +24,10 @@ Env vars:
 from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Request, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
+from starlette.background import BackgroundTask
+from xml.sax.saxutils import escape as _xml_escape
 import os
+import re
 import io
 import json
 import time
@@ -45,7 +48,7 @@ from scan_type_classifier import (
 
 # model_type -> CNN modality label (scan_type_classifier.CLASSES)
 MODEL_MODALITY = {"fracture": "xray", "brain": "mri", "kidney": "ct"}
-from calibration import get_temperature, calibrated_softmax, evaluate_confidence
+from calibration import get_temperature, calibrated_softmax, evaluate_confidence, calibration_info
 
 # ── Auth + database (v3: personalization layer — models untouched) ──
 import base64 as _b64
@@ -55,8 +58,9 @@ from database import (
 )
 from auth import (
     hash_password, verify_password, create_token, decode_token,
-    get_current_user, require_admin, get_client_ip,
+    get_current_user, require_admin, get_client_ip, client_ip_from,
     register_login_fail, record_login_fail, clear_login_fails,
+    create_admin_token, decode_admin_token, ADMIN_ENABLED,
 )
 from sqlalchemy.orm import Session
 from sqlalchemy import func
@@ -171,7 +175,14 @@ class RateLimitMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
             client = scope.get("client")
-            ip = client[0] if client else "unknown"
+            xff = None
+            for k, v in scope.get("headers") or []:
+                if k == b"x-forwarded-for":
+                    xff = v.decode("latin-1")
+                    break
+            # Behind Back4App's proxy the socket IP is the proxy's, so every
+            # user would share one bucket — use the proxy-appended XFF entry.
+            ip = client_ip_from(xff, client[0] if client else None)
             now = time.time()
             q = self.hits[ip]
             while q and now - q[0] > self.window_s:
@@ -223,6 +234,7 @@ if not USE_ONNX:
 
     # IMPORTANT: yeh order RETRAINING NOTEBOOK ke classes se match hona chahiye.
     transform = transforms.Compose([
+        transforms.Grayscale(num_output_channels=3),   # same as training eval_tf
         transforms.Resize((224, 224)),
         transforms.ToTensor(),
         transforms.Normalize([0.485, 0.456, 0.406],
@@ -518,7 +530,7 @@ async def predict(
             db, user.id, model_type, entry, predicted, confidence,
             reliability, scan_type_warning, image,
             alternatives=alternatives,
-            calibration={"temperature": temperature},
+            calibration=calibration_info(model_type),
             gate={"score": gate["score"], "source": gate["source"]},
             gradcam_b64=gradcam or "",
         )
@@ -532,7 +544,7 @@ async def predict(
         "gradcam_image": gradcam,
         "alternatives": alternatives,
         "reliability": reliability,
-        "calibration": {"temperature": temperature},
+        "calibration": calibration_info(model_type),
         "modality_gate": {"score": gate["score"], "source": gate["source"]},
         "scan_type_warning": scan_type_warning,
         "scan_type": entry["scan"],
@@ -570,23 +582,39 @@ async def generate_report(
     user: User = Depends(get_current_user),
     db: Session | None = Depends(get_db),
 ):
-    # History record update (patient details) PDF banne ke baad hoga.
+    # The finding (result / confidence / heatmap) is taken from the SAVED analysis,
+    # never from the client — otherwise anyone could print a report with any diagnosis.
+    row = None
+    if _db_ready(db):
+        if not analysis_id:
+            raise HTTPException(422, "analysis_id is required — run the analysis first.")
+        row = db.query(Analysis).filter(Analysis.id == analysis_id, Analysis.user_id == user.id).first()
+        if not row:
+            raise HTTPException(404, "Analysis not found for this account.")
+        try:
+            stored = json.loads(row.result_json or "{}")
+        except Exception:
+            stored = {}
+        result = row.result
+        confidence = f"{row.confidence}"
+        inconclusive = "true" if row.inconclusive else "false"
+        scan_type = row.scan_type or scan_type
+        gradcam_image = stored.get("gradcam_image", "") or ""
+
     resp = await _build_pdf_response(read_upload_image(file), {
         "name": name, "age": age, "gender": gender, "phone": phone,
         "result": result, "confidence": confidence,
         "gradcam_image": gradcam_image, "scan_type": scan_type,
         "inconclusive": inconclusive,
     })
-    try:
-        if db is not None and analysis_id:
-            row = db.query(Analysis).filter(Analysis.id == analysis_id, Analysis.user_id == user.id).first()
-            if row:
-                row.patient_name = name
-                row.patient_age = age
-                row.patient_gender = gender
-                db.commit()
-    except Exception as e:
-        print(f"[warn] report record update failed: {e}")
+    if row is not None:
+        try:
+            row.patient_name = name[:120]
+            row.patient_age = age[:10]
+            row.patient_gender = gender[:20]
+            db.commit()
+        except Exception as e:
+            print(f"[warn] report record update failed: {e}")
     return resp
 
 
@@ -600,25 +628,35 @@ async def _build_pdf_response(image: Image.Image, p: dict):
     from reportlab.lib.units import inch
     from reportlab.lib.enums import TA_CENTER
 
-    name = p["name"]; age = p["age"]; gender = p["gender"]; phone = p.get("phone", "")
-    result = p["result"]; confidence = p["confidence"]
+    raw_name = str(p["name"] or "")
+    # Every user-supplied string goes into ReportLab markup → XML-escape it
+    name = _xml_escape(raw_name[:120]); age = _xml_escape(str(p["age"])[:10])
+    gender = _xml_escape(str(p["gender"])[:20]); phone = _xml_escape(str(p.get("phone", ""))[:30])
+    result = _xml_escape(str(p["result"])[:80]); confidence = _xml_escape(str(p["confidence"])[:12])
     gradcam_image = p.get("gradcam_image", "")
-    scan_type = p.get("scan_type", "X-ray"); inconclusive = p.get("inconclusive", "false")
+    scan_type = _xml_escape(str(p.get("scan_type", "X-ray"))[:40]); inconclusive = str(p.get("inconclusive", "false"))
     is_inconclusive = inconclusive.lower() == "true"
 
-    orig_path = tempfile.mktemp(suffix=".jpg")
-    image.save(orig_path)
+    def _tmp(suffix: str) -> str:
+        fd, path = tempfile.mkstemp(suffix=suffix)   # mkstemp: no race, unlike mktemp
+        os.close(fd)
+        return path
+
+    orig_path = _tmp(".jpg")
+    image.convert("RGB").save(orig_path, format="JPEG")
 
     gradcam_path = None
     if gradcam_image:
         try:
-            gradcam_path = tempfile.mktemp(suffix=".jpg")
+            gradcam_path = _tmp(".jpg")
             with open(gradcam_path, 'wb') as f:
-                f.write(base64.b64decode(gradcam_image))
+                f.write(_b64.b64decode(gradcam_image))
         except Exception:
+            if gradcam_path and os.path.exists(gradcam_path):
+                os.remove(gradcam_path)
             gradcam_path = None
 
-    pdf_path = tempfile.mktemp(suffix=".pdf")
+    pdf_path = _tmp(".pdf")
     doc = SimpleDocTemplate(
         pdf_path, pagesize=A4,
         rightMargin=0.75*inch, leftMargin=0.75*inch,
@@ -705,7 +743,7 @@ async def _build_pdf_response(image: Image.Image, p: dict):
         ], [
             Paragraph("Original Scan", ParagraphStyle('cap', fontSize=9, alignment=TA_CENTER, textColor=colors.grey)),
             Spacer(1, 1),
-            Paragraph("AI Focus Area (Grad-CAM)", ParagraphStyle('cap', fontSize=9, alignment=TA_CENTER, textColor=colors.grey)),
+            Paragraph("AI Focus Area (CAM heatmap, coarse 7x7)", ParagraphStyle('cap', fontSize=9, alignment=TA_CENTER, textColor=colors.grey)),
         ]]
         img_table = Table(images_data, colWidths=[img_w+0.2*inch, 0.3*inch, img_w+0.2*inch])
         img_table.setStyle(TableStyle([
@@ -722,8 +760,8 @@ async def _build_pdf_response(image: Image.Image, p: dict):
 
     story.append(HRFlowable(width=W, thickness=0.5, color=colors.HexColor('#C9A84C')))
     story.append(Spacer(1, 6))
-    disclaimer = ("DISCLAIMER: This report is AI-generated (screening aid, calibrated confidence) "
-                  "and must be reviewed by a qualified medical professional.")
+    disclaimer = ("DISCLAIMER: This report is AI-generated by a student research project (screening aid, "
+                  "not a medical device, not a diagnosis) and must be reviewed by a qualified medical professional.")
     if is_inconclusive:
         disclaimer += " Note: The model reported LOW confidence for this scan — treat this result as inconclusive."
     story.append(Paragraph(
@@ -731,12 +769,24 @@ async def _build_pdf_response(image: Image.Image, p: dict):
         ParagraphStyle('disc', fontSize=7.5, textColor=colors.HexColor('#94a3b8'), alignment=TA_CENTER),
     ))
 
-    doc.build(story)
-    os.remove(orig_path)
-    if gradcam_path:
-        os.remove(gradcam_path)
+    try:
+        doc.build(story)
+    finally:
+        os.remove(orig_path)
+        if gradcam_path:
+            os.remove(gradcam_path)
 
-    return FileResponse(pdf_path, media_type="application/pdf", filename=f"Report_{name}.pdf")
+    return FileResponse(
+        pdf_path, media_type="application/pdf",
+        filename=f"MedAI_Report_{safe_filename(raw_name)}.pdf",
+        background=BackgroundTask(os.remove, pdf_path),   # temp PDF deleted after sending
+    )
+
+
+def safe_filename(value: str, default: str = "patient") -> str:
+    """Only letters, digits, '_' and '-' — safe for Content-Disposition and file systems."""
+    v = re.sub(r"[^A-Za-z0-9_-]+", "_", (value or "").strip())[:40].strip("_")
+    return v or default
 
 
 # ── Purana /ai-doctor REMOVE — ek hi source of truth (frontend) ──
@@ -969,10 +1019,64 @@ async def profile_analysis_pdf(
         "phone": "",
         "result": a.result,
         "confidence": f"{a.confidence}",
-        "gradcam_image": "",
+        "gradcam_image": (_analysis_dict(a, include_json=True).get("gradcam_image") or ""),
         "scan_type": a.scan_type or "X-ray",
         "inconclusive": "true" if a.inconclusive else "false",
     })
+
+
+# ── PRIVACY: user can delete their own data ──
+@app.delete("/profile/analyses/{analysis_id}")
+async def profile_analysis_delete(
+    analysis_id: int,
+    user: User = Depends(get_current_user),
+    db: Session | None = Depends(get_db),
+):
+    a = db.query(Analysis).filter(Analysis.id == analysis_id, Analysis.user_id == user.id).first()
+    if not a:
+        raise HTTPException(404, "Analysis not found.")
+    db.delete(a)
+    db.commit()
+    return {"deleted": True, "id": analysis_id}
+
+
+@app.delete("/profile/analyses")
+async def profile_analyses_delete_all(
+    user: User = Depends(get_current_user),
+    db: Session | None = Depends(get_db),
+):
+    n = db.query(Analysis).filter(Analysis.user_id == user.id).delete(synchronize_session=False)
+    db.commit()
+    return {"deleted": True, "count": n}
+
+
+class DeleteAccountBody(BaseModel):
+    password: str
+    confirm: str = ""
+
+
+@app.post("/auth/delete-account")
+async def auth_delete_account(
+    body: DeleteAccountBody,
+    user: User = Depends(get_current_user),
+    db: Session | None = Depends(get_db),
+):
+    """Permanently delete the signed-in user and ALL their data.
+    Requires the current password and confirm='DELETE MY ACCOUNT'."""
+    if body.confirm != "DELETE MY ACCOUNT":
+        raise HTTPException(422, "Send confirm='DELETE MY ACCOUNT' to delete your account.")
+    if not verify_password(body.password, user.password_hash):
+        raise HTTPException(401, "Incorrect password.")
+    uid = user.id
+    # Medicines/logs/settings have no ORM cascade — delete them explicitly
+    db.query(MedicineLog).filter(MedicineLog.user_id == uid).delete(synchronize_session=False)
+    db.query(Medicine).filter(Medicine.user_id == uid).delete(synchronize_session=False)
+    db.query(UserSetting).filter(UserSetting.user_id == uid).delete(synchronize_session=False)
+    u = db.query(User).filter(User.id == uid).first()
+    if u:
+        db.delete(u)   # analyses, chats, memories, activities cascade
+    db.commit()
+    return {"deleted": True}
 
 
 # ── CHAT: sessions (ChatGPT-style sidebar) ──
@@ -1803,28 +1907,25 @@ async def doctors_directions(
 
 # ── ADMIN PANEL API (hardcoded creds: admin / admin123, env-overridable) ──
 @app.post("/admin/login")
-async def admin_login(body: AdminLoginBody):
+async def admin_login(body: AdminLoginBody, request: Request):
+    if not ADMIN_ENABLED:
+        raise HTTPException(503, "Admin panel is disabled — set ADMIN_USERNAME and ADMIN_PASSWORD on the server.")
+    ip = get_client_ip(request)
+    if not register_login_fail(ip, "__admin__"):
+        raise HTTPException(429, "Too many failed attempts — please wait 15 minutes.")
     if not require_admin(body.username, body.password):
+        record_login_fail(ip, "__admin__")
         raise HTTPException(401, "Invalid admin credentials.")
-    # Simple signed token (1-hour)
-    payload = {"role": "admin", "exp": datetime.now(timezone.utc) + timedelta(hours=1)}
-    from auth import SECRET_KEY, ALGORITHM
-    import jwt as _jwt
-    return {"token": _jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)}
+    clear_login_fails(ip, "__admin__")
+    return {"token": create_admin_token()}   # 1-hour token, separate key + audience
 
 
 def _admin_guard(authorization: str = Header(default="")):
-    from auth import SECRET_KEY, ALGORITHM
-    import jwt as _jwt
+    if not ADMIN_ENABLED:
+        raise HTTPException(503, "Admin panel is disabled.")
     if not authorization.startswith("Bearer "):
         raise HTTPException(401, "Admin login required.")
-    try:
-        payload = _jwt.decode(authorization[7:], SECRET_KEY, algorithms=[ALGORITHM])
-        if payload.get("role") != "admin":
-            raise HTTPException(401, "Admin login required.")
-    except HTTPException:
-        raise
-    except Exception:
+    if decode_admin_token(authorization[7:]) is None:
         raise HTTPException(401, "Admin session expired — log in again.")
 
 
@@ -1973,12 +2074,12 @@ async def admin_activity(
     }
 
 
-# ── ADMIN: DB cleanup — sirf taha + 5 clean seed users (duplicates/test junk delete) ──
-SEED_KEEP = {
-    "tahashabbir321@gmail.com",
-    "ali.raza@example.com", "ayesha.khan@example.com", "usman.ahmed@example.com",
-    "fatima.noor@example.com", "bilal.hassan@example.com",
-}
+# ── ADMIN: DB cleanup — deletes every user NOT in ADMIN_KEEP_EMAILS ──
+# Off by default. To run it once: set ADMIN_CLEANUP_ENABLED=1 and
+# ADMIN_KEEP_EMAILS="a@x.com,b@y.com" in the hosting dashboard, call it, then
+# remove ADMIN_CLEANUP_ENABLED again.
+ADMIN_CLEANUP_ENABLED = os.getenv("ADMIN_CLEANUP_ENABLED", "0") == "1"
+SEED_KEEP = {e.strip().lower() for e in os.getenv("ADMIN_KEEP_EMAILS", "").split(",") if e.strip()}
 
 
 @app.post("/admin/cleanup")
@@ -1986,6 +2087,10 @@ async def admin_cleanup(confirmation: str = "", authorization: str = Header(defa
     """Database sirf taha + 5 seed users tak saaf — test/junk users aur unka sara data delete.
     Safety: confirmation='DELETE JUNK' zaroori (galti se call na ho)."""
     _admin_guard(authorization)
+    if not ADMIN_CLEANUP_ENABLED:
+        raise HTTPException(403, "Cleanup is disabled on this server (ADMIN_CLEANUP_ENABLED is not set).")
+    if not SEED_KEEP:
+        raise HTTPException(422, "ADMIN_KEEP_EMAILS is empty — refusing to delete every user.")
     if not _db_ready(db):
         raise HTTPException(503, "Database not configured.")
     if confirmation != "DELETE JUNK":
