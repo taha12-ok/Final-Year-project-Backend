@@ -15,8 +15,8 @@ pass is needed, so it adds almost no time or memory.
 
 Decision (per analyzer, P = probability of "its own" scan type):
     P >= PASS_AT           -> passed
-    REJECT_BELOW <= P < PASS_AT -> passed with a warning (borderline, e.g. shoulder films)
-    P <  REJECT_BELOW      -> rejected, with what the image looks like instead
+    reject_below <= P < PASS_AT -> passed with a warning (borderline, e.g. shoulder films)
+    P <  reject_below      -> rejected   (0.1 fracture, 0.3 brain/kidney), with what the image looks like instead
 """
 from __future__ import annotations
 
@@ -29,7 +29,15 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PATH = os.path.join(BASE_DIR, "scan_check.npz")
 ENABLED = os.getenv("SCAN_CHECK", "1") != "0"
 PASS_AT = float(os.getenv("SCAN_CHECK_PASS_AT", "0.5"))
-REJECT_BELOW = float(os.getenv("SCAN_CHECK_REJECT_BELOW", "0.1"))
+# Reject threshold per analyzer. Brain/kidney held-out scans all score >= 0.5, so
+# a stricter 0.3 costs nothing there; bone X-rays need the lenient 0.1 because
+# shoulder films partly look like chest X-rays (see docs/scan_check_report.md).
+_REJECT_DEFAULT = {"fracture": 0.1, "brain": 0.3, "kidney": 0.3}
+_REJECT_ENV = os.getenv("SCAN_CHECK_REJECT_BELOW")
+
+
+def reject_below(model_type: str) -> float:
+    return float(_REJECT_ENV) if _REJECT_ENV else _REJECT_DEFAULT.get(model_type, 0.1)
 
 OWN = {"fracture": "bone", "brain": "brain", "kidney": "kidney"}
 NICE = {
@@ -88,7 +96,7 @@ def check(model_type: str, pooled: np.ndarray, scan_name: str) -> Optional[Dict[
     hint = ""
     if looks_like in ANALYZER_FOR and looks_like != own:
         hint = f" Please use the {ANALYZER_FOR[looks_like]} analyzer instead."
-    if p_own < REJECT_BELOW:
+    if p_own < reject_below(model_type):
         out["status"] = "rejected"
         out["message"] = (
             f"This image does not look like {NICE[own]} — it looks more like "

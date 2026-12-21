@@ -4,7 +4,7 @@ Each analyzer first checks that the upload looks like its own scan type. It uses
 analyzer's own ResNet50 features plus a small logistic-regression head (`scan_check.py`).
 If the check fails, no result is produced and the user is told what the image looks like.
 
-- Rules: P(own type) ≥ 0.5 → result; 0.1–0.5 → result with a caution banner; < 0.1 → rejected.
+- Rules: P(own type) ≥ 0.5 → result. Between the reject line and 0.5 → result with a caution banner. Below the reject line → rejected. The reject line is 0.1 for fracture and 0.3 for brain/kidney.
 - Training: ~1,650 images. Held-out test: ~980 different images, 7 classes, from public datasets (see `tools/scan_check/README.md`).
 - The test was run through the real backend code path (`tools/scan_check/e2e.py`), with the int8 ONNX models used in production.
 
@@ -17,6 +17,8 @@ If the check fails, no result is produced and the user is told what the image lo
 | Kidney CT | 100% | 0% | 99.4% | bone/fundus/mammo/skin 100%, brain 96% |
 
 The demo images on the site (`test-*.png`) all pass on their own analyzer. Every demo image of a different type is rejected: chest, eye, breast and skin images on all three analyzers, and each demo scan on the other two analyzers.
+
+The table was measured with a 0.1 reject line on every analyzer. Brain and kidney now use 0.3. Their correct scans all scored at least 0.5, so the stricter line rejects at least as many wrong scans and no correct scans in this test.
 
 ## Known limits (for the report)
 

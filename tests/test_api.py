@@ -75,7 +75,7 @@ def test_predict_response_shape(client, model):
 
 @pytest.mark.parametrize("model,image", [
     ("fracture", "chest"), ("fracture", "brain"), ("brain", "eye"),
-    ("brain", "kidney"), ("kidney", "fracture"), ("kidney", "chest"),
+    ("brain", "kidney"), ("brain", "breast"), ("kidney", "fracture"), ("kidney", "chest"),
 ])
 def test_wrong_scan_type_rejected(client, model, image):
     r = client.post(f"/predict/{model}", files={"file": ("x.png", _fixture(image), "image/png")})
