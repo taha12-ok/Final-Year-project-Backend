@@ -583,7 +583,7 @@ async def _build_pdf_response(image: Image.Image, p: dict):
 
     header_data = [[Paragraph(
         "<font size=20><b>Medical AI Screening Report</b></font><br/>"
-        "<font size=10 color='#C9A84C'>AI-Powered Medical Image Analysis System — Calibrated v2</font>",
+        "<font size=10 color='#C9A84C'>AI-Powered Medical Image Screening Aid</font>",
         ParagraphStyle('hdr', alignment=TA_CENTER, textColor=colors.white, leading=26),
     )]]
     header_table = Table(header_data, colWidths=[W])
@@ -929,8 +929,8 @@ async def profile_analysis_pdf(
 
     return await _build_pdf_response(img, {
         "name": a.patient_name or user.full_name or user.email.split("@")[0],
-        "age": a.patient_age or "N/A",
-        "gender": a.patient_gender or "N/A",
+        "age": a.patient_age or getattr(user, "age", "") or "N/A",
+        "gender": a.patient_gender or getattr(user, "gender", "") or "N/A",
         "phone": "",
         "result": a.result,
         "confidence": f"{a.confidence}",
@@ -1507,12 +1507,27 @@ _TRIAGE_RED = (
     "difficulty breathing", "breathless", "saans", "unconscious", "fainted", "seizure",
     "fits", "stroke", "slurred speech", "severe bleeding", "blood loss", "suicide",
     "self harm", "overdose", "poison", "drowning",
+    # Roman Urdu / Hindi
+    "seene", "seenay", "sine me dard", "sine mein dard", "chhati", "chati me dard",
+    "dil ka daura", "dil ka dora", "dil ka dauraa", "saas nahi", "sans nahi",
+    "behosh", "be hosh", "dora para", "daura para", "mirgi", "lakwa", "falij", "faalij",
+    "khoon beh", "bohat khoon", "zehar", "khudkushi", "khud kushi", "jaan dena",
+    # Urdu script
+    "سینے", "سینہ", "سانس", "بے ہوش", "بیہوش", "دل کا دورہ", "فالج", "خودکشی", "زہر",
 )
 _TRIAGE_AMBER = (
     "high fever", "fever", "vomiting", "severe pain", "tez dard", "bukhar",
     "persistent headache", "sar dard", "dehydration", "injury", "fracture",
     "infection", "pus", "burn", "sprain",
+    "shadeed dard", "sakht dard", "ulti", "ultiyan", "dast lag", "loose motion", "chot lag", "jal gaya", "haddi",
+    "بخار", "درد", "الٹی",
 )
+
+
+def _triage_hit(t: str, keys) -> bool:
+    """Keyword must start a word (so 'paseene' / sweat doesn't trigger 'seene')."""
+    import re as _re_t
+    return any(_re_t.search(r"(?<![a-z])" + _re_t.escape(k), t) for k in keys)
 
 
 def _triage_assess(text: str) -> dict | None:
@@ -1520,10 +1535,10 @@ def _triage_assess(text: str) -> dict | None:
     t = (text or "")[:1200].lower()
     if not t:
         return None
-    if any(k in t for k in _TRIAGE_RED):
+    if _triage_hit(t, _TRIAGE_RED):
         return {"level": "red", "label": "Emergency",
                 "advice": "Ye emergency ho sakti hai — foran ambulance (1122) ya nearest emergency. Apne sath kisi ko rakhein."}
-    if any(k in t for k in _TRIAGE_AMBER):
+    if _triage_hit(t, _TRIAGE_AMBER):
         return {"level": "amber", "label": "See a doctor soon",
                 "advice": "Halat 24-48 ghante me behtar na ho to doctor ko dikhayein — neeche specialist dhoondein."}
     return {"level": "green", "label": "Self care",
