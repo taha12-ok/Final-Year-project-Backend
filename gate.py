@@ -18,6 +18,7 @@ Policy (documented for the report, item #73):
 """
 from __future__ import annotations
 
+import os
 from typing import Any, Dict, Optional
 
 import numpy as np
@@ -28,6 +29,10 @@ from scan_type_classifier import classify_scan_type, saturation_stats
 
 PHOTO_REJECT_CONF = 0.65     # CNN photo/other confidence needed to reject
 MISMATCH_WARN_CONF = 0.90    # CNN confidence needed to warn about wrong scan type
+# Fully grayscale images are never rejected as photo/other while this is on.
+# Turn off (GATE_GRAYSCALE_EXEMPT=0) after deploying the retrained gate, which
+# learned chest X-rays / mammograms as "other" (see evaluation notebook, #66).
+GRAYSCALE_EXEMPT = os.getenv("GATE_GRAYSCALE_EXEMPT", "1") != "0"
 
 
 def _laplacian_energy(image: Image.Image) -> float:
@@ -75,7 +80,7 @@ def run_gate(image: Image.Image, expected_modality: Optional[str], scan_name: st
         conf = float(scan_cls["confidence"])
         # Only CONFIDENT photo/other is rejected. Fully grayscale images are
         # exempt (white-background X-rays confused the CNN in the MURA eval).
-        is_grayscale_img = s_stats["mean_sat"] < 0.05
+        is_grayscale_img = GRAYSCALE_EXEMPT and s_stats["mean_sat"] < 0.05
         if label in ("photo", "other") and conf >= PHOTO_REJECT_CONF and not is_grayscale_img:
             return {
                 "status": "rejected",
