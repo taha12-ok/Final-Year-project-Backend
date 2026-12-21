@@ -92,6 +92,14 @@ def get_session(model_type: str) -> ort.InferenceSession:
         return _sessions[model_type]
     entry = MODELS[model_type]
     path = _find_model_file(entry)
+    # Load the graph that ALSO outputs the last conv map (logits stay output 0).
+    # One session per model serves logits, the scan-type check and the CAM, so
+    # the model is held in RAM once instead of twice (256 MB free tier).
+    if path is not None:
+        try:
+            path = _build_am_graph(model_type) or path
+        except Exception as e:
+            print(f"[warn] AM graph build failed for {model_type}, plain model used: {e}")
     if path is None:
         raise FileNotFoundError(
             f"ONNX model for '{model_type}' not found. Looked for: "
@@ -239,20 +247,12 @@ def _build_am_graph(model_type: str) -> Optional[str]:
 
 
 def _am_session(model_type: str) -> Optional[ort.InferenceSession]:
-    sess2 = _am_sessions.get(model_type)
-    if sess2 is None:
-        am_path = _build_am_graph(model_type)
-        if not am_path:
-            return None
-        so = ort.SessionOptions()
-        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        so.intra_op_num_threads = int(os.getenv("ORT_THREADS", "1"))
-        so.inter_op_num_threads = 1
-        so.enable_cpu_mem_arena = os.getenv("ORT_MEM_ARENA", "0") == "1"
-        sess2 = ort.InferenceSession(am_path, sess_options=so, providers=["CPUExecutionProvider"])
-        _am_sessions[model_type] = sess2
+    """The model session itself (it already outputs the last conv map, see get_session)."""
+    sess = get_session(model_type)
     note_loaded(model_type)
-    return sess2
+    if len(sess.get_outputs()) < 2:
+        return None
+    return sess
 
 
 def forward_with_features(model_type: str, image: Image.Image) -> Optional[Dict[str, Any]]:
