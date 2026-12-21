@@ -41,6 +41,7 @@ import numpy as np
 
 from gate import run_gate
 import scan_check
+import llm
 
 # model_type -> CNN modality label (scan_type_classifier.CLASSES)
 MODEL_MODALITY = {"fracture": "xray", "brain": "mri", "kidney": "ct"}
@@ -340,7 +341,8 @@ def home():
 def health():
     import database as _database
     return {"status": "ok", "database": _database.DB_STATUS, "device": "onnx-cpu" if USE_ONNX else str(DEVICE),
-            "engine": "onnx" if USE_ONNX else "torch", "time": datetime.utcnow().isoformat() + "Z"}
+            "engine": "onnx" if USE_ONNX else "torch", "ai_providers": llm.configured(),
+            "time": datetime.utcnow().isoformat() + "Z"}
 
 
 def _save_analysis(db, user_id, model_type, entry, predicted, confidence,
@@ -1567,6 +1569,50 @@ def _triage_assess(text: str) -> dict | None:
             "advice": "Lagta hua halke qism ka masla hai — aaram, pani, aur halki khana. 2 din me behtar na ho to doctor se raabta."}
 
 
+_TRIAGE_FROM_URGENCY = {
+    "HIGH": {"level": "red", "label": "Emergency",
+             "advice": "Ye emergency ho sakti hai — foran ambulance (1122) ya nearest emergency. Apne sath kisi ko rakhein."},
+    "MEDIUM": {"level": "amber", "label": "See a doctor soon",
+               "advice": "Halat 24-48 ghante me behtar na ho to doctor ko dikhayein — neeche specialist dhoondein."},
+    "LOW": {"level": "green", "label": "Self care",
+            "advice": "Lagta hua halke qism ka masla hai — aaram, pani, aur halki khana. 2 din me behtar na ho to doctor se raabta."},
+}
+_TRIAGE_RANK = {"green": 0, "amber": 1, "red": 2}
+
+
+async def _llm_triage(text: str) -> dict | None:
+    """Urgency from the first configured model (same prompt as the benchmark). None on failure."""
+    import assistant_benchmark as _ab
+    order = llm.chat_order()
+    if not order:
+        return None
+    provider, model = order[0]
+    try:
+        reply = await llm.complete(provider, model, _ab.PROMPT, [{"role": "user", "content": text[:1200]}],
+                                   max_tokens=300, temperature=0, timeout=12)
+        u = _ab._parse(reply)["urgency"]
+        return dict(_TRIAGE_FROM_URGENCY[u], source="ai") if u else None
+    except Exception as e:
+        print(f"[warn] llm triage failed: {e}")
+        return None
+
+
+async def _await_quietly(task):
+    try:
+        return await task
+    except Exception:
+        return None
+
+
+def _merge_triage(rule: dict | None, ai: dict | None) -> dict | None:
+    """The more urgent of the keyword result and the AI result wins (safety first)."""
+    if not ai:
+        return rule
+    if not rule or _TRIAGE_RANK[ai["level"]] > _TRIAGE_RANK[rule["level"]]:
+        return ai
+    return rule
+
+
 @app.post("/chat/send")
 async def chat_send(
     body: ChatSendBody,
@@ -1575,8 +1621,8 @@ async def chat_send(
 ):
     if not _db_ready(db):
         raise HTTPException(503, "Database not configured.")
-    if not GROQ_KEY:
-        raise HTTPException(503, "AI service not configured (GROQ_API_KEY missing).")
+    if not llm.configured():
+        raise HTTPException(503, "AI service not configured (set GROQ_API_KEY or GEMINI_API_KEY).")
     text = body.message.strip()[:4000]
     if not text:
         raise HTTPException(422, "Message is empty.")
@@ -1607,11 +1653,18 @@ async def chat_send(
         + f"\n\nPatient profile: name={user.full_name or 'unknown'}, age={user.age or 'unknown'}, gender={user.gender or 'unknown'}."
     )
 
-    # Groq (non-streaming — markers parse karne ke liye poora text chahiye)
+    # LLM (non-streaming — markers parse karne ke liye poora text chahiye).
+    # Chosen provider first (LLM_PROVIDER), other configured providers as fallback.
+    # In parallel: an AI urgency check on the user's message (assistant_benchmark.PROMPT).
+    # Keyword triage alone missed many emergencies in the benchmark, so the badge
+    # shows the HIGHER of the keyword level and the AI level.
+    import asyncio as _aio
+    llm_triage_task = _aio.create_task(_llm_triage(text))
     try:
-        resp = await _groq_chat(system, history + [{"role": "user", "content": text}])
+        resp, used_model = await llm.chat(system, history + [{"role": "user", "content": text}])
     except Exception as e:
-        print(f"[warn] groq error: {e}")
+        llm_triage_task.cancel()
+        print(f"[warn] llm error: {e}")
         raise HTTPException(502, "AI service is busy — please try again in a moment.")
 
     clean, mem_pairs, handoff, doctorfind = _parse_markers(resp)
@@ -1632,7 +1685,7 @@ async def chat_send(
         doctorfind = _regex_doctorfind_extract(text)
 
     # Triage + medicine Q&A — user ke message se deterministic, LLM se pehle.
-    triage = _triage_assess(text)
+    triage = _merge_triage(_triage_assess(text), await _await_quietly(llm_triage_task))
     medicine_answer = None
     tl = text.lower()
     if any(k in tl for k in ("medicine", "dawa", "dawai", "dawae", "tablet", "dose", "kab leni", "kab lena")):
@@ -1658,25 +1711,8 @@ async def chat_send(
         "memory_saved": [k for k, _ in mem_pairs],
         "triage": triage,
         "medicine_answer": medicine_answer,
+        "model": used_model,
     }
-
-
-async def _groq_chat(system: str, messages: list) -> str:
-    import httpx
-    async with httpx.AsyncClient(timeout=45) as client:
-        r = await client.post(
-            "https://api.groq.com/openai/v1/chat/completions",
-            headers={"Authorization": f"Bearer {GROQ_KEY}", "Content-Type": "application/json"},
-            json={
-                "model": GROQ_MODEL,
-                "messages": [{"role": "system", "content": system}, *messages],
-                "max_tokens": 1400,
-                "temperature": 0.4,
-            },
-        )
-        if r.status_code != 200:
-            raise RuntimeError(f"groq {r.status_code}: {r.text[:200]}")
-        return r.json()["choices"][0]["message"]["content"] or ""
 
 
 # ── MEMORY: user-visible, editable ──
@@ -1879,6 +1915,27 @@ def _admin_guard(authorization: str = Header(default="")):
         raise HTTPException(401, "Admin login required.")
     if decode_admin_token(authorization[7:]) is None:
         raise HTTPException(401, "Admin session expired — log in again.")
+
+
+# ── Assistant model comparison (admin) — assistant_benchmark.py ──
+@app.post("/admin/llm-benchmark")
+async def admin_llm_benchmark_start(authorization: str = Header(default="")):
+    _admin_guard(authorization)
+    import asyncio as _aio
+    import assistant_benchmark as _ab
+    if _ab.STATE["status"] == "running":
+        raise HTTPException(409, "A comparison is already running.")
+    if not llm.targets():
+        raise HTTPException(503, "No AI provider key is set (GROQ_API_KEY / GEMINI_API_KEY / OPENROUTER_API_KEY).")
+    _aio.create_task(_ab.run(triage_fn=_triage_assess))
+    return {"started": True, "targets": [f"{p}/{m}" for p, m in llm.targets()], "cases": len(_ab.CASES)}
+
+
+@app.get("/admin/llm-benchmark")
+async def admin_llm_benchmark_status(authorization: str = Header(default="")):
+    _admin_guard(authorization)
+    import assistant_benchmark as _ab
+    return {**_ab.STATE, "targets": [f"{p}/{m}" for p, m in llm.targets()], "cases": len(_ab.CASES)}
 
 
 @app.get("/admin/overview")
