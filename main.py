@@ -39,12 +39,7 @@ from PIL import Image, ImageFile
 
 import numpy as np
 
-from modality import check_image
-from scan_type_classifier import (
-    classify_scan_type,
-    looks_like_color_photo,
-    MIN_CONFIDENCE as MIN_CLASSIFIER_CONFIDENCE,
-)
+from gate import run_gate
 
 # model_type -> CNN modality label (scan_type_classifier.CLASSES)
 MODEL_MODALITY = {"fracture": "xray", "brain": "mri", "kidney": "ct"}
@@ -395,97 +390,16 @@ async def predict(
     entry = MODELS[model_type]
     image = read_upload_image(file)
 
-    # ── GATE 1: kya ye sach me medical scan hai? (CNN classifier, fallback: heuristics) ──
-    scan_cls = classify_scan_type(image)
-    scan_type_warning = None  # GATE 1b set karega (agar CNN available ho)
-    # Color/noise guard (CNN se pehle):
-    # 1) Colored image (camera photo / random noise) — scan nahi. EXCEPTION:
-    #    colored medical overlays (glioma MRI) gray_ratio se pehchane jate hain —
-    #    unka colored area chhota hota hai. Colored photo me colored area spread hota hai.
-    # 2) High-frequency speckle (random noise) — laplacian energy scan se 10x zyada.
-    from scan_type_classifier import saturation_stats
-    s_stats = saturation_stats(image)
-    a_small = np.asarray(image.convert("L").resize((256, 256)), dtype=np.float32) / 255.0
-    lap_energy = float(np.abs(
-        4 * a_small[1:-1, 1:-1] - a_small[:-2, 1:-1] - a_small[2:, 1:-1]
-        - a_small[1:-1, :-2] - a_small[1:-1, 2:]
-    ).mean())
-
-    colored_noise = False
-    if s_stats["mean_sat"] >= 0.15 and s_stats["gray_ratio"] < 0.20 and lap_energy > 0.05:
-        # REAL photos me colored pixels BRIGHT hote hain; X-rays ka blue/dark tint
-        # dark hota hai. Saturated pixels ki brightness check karo.
-        rgb = np.asarray(image.convert("RGB").resize((256, 256)), dtype=np.float32) / 255.0
-        sat = (rgb.max(-1) - rgb.min(-1)) / (rgb.max(-1) + 1e-6)
-        mask = sat >= 0.15
-        bright_colored = float(rgb[..., 0][mask].mean() + rgb[..., 1][mask].mean() + rgb[..., 2][mask].mean()) / 3 if mask.any() else 0.0
-        if bright_colored > 0.30:
-            colored_noise = True
-    speckle_noise = lap_energy > 0.20       # scans ~0.02-0.11, noise ~0.43
-    if colored_noise or speckle_noise:
-        reason = (
-            "This looks like a regular color photo, not a medical scan. "
-            "Please upload a grayscale X-ray, MRI, or CT image."
-            if colored_noise else
-            "This image looks like noise, not a medical scan. "
-            "Please upload a clear X-ray, MRI, or CT image."
-        )
+    # ── GATE 1: kya ye sach me medical scan hai? (gate.py — shared with the evaluation notebook) ──
+    g = run_gate(image, entry.get("modality"), entry["scan"])
+    if g["status"] == "rejected":
         raise HTTPException(
             422,
-            detail={
-                "error": "not_a_scan",
-                "message": reason,
-                "gate": {"score": 0.0, "source": "color_noise_guard"},
-            },
+            detail={"error": "not_a_scan", "message": g["message"],
+                    "gate": {"score": g["score"], "source": g["source"]}},
         )
-    if scan_cls.get("available"):
-        label = scan_cls["label"]
-        # Sirf CONFIDENT photo/other reject karo (>=0.65). Unsure cases (conf ~0.5)
-        # pass karne do — warna real X-rays/MRIs false-reject hote the (MURA eval).
-        # Garbage jo pass ho jaye wo inconclusive-band me pakda jayega.
-        # EXCEPTION: fully-grayscale images kabhi "photo" nahi — MURA jaisi
-        # white-background X-rays CNN ko confuse karti thin (0.66-0.80 photo).
-        is_grayscale_img = s_stats["mean_sat"] < 0.05
-        if (
-            label in ("photo", "other")
-            and scan_cls["confidence"] >= 0.65
-            and not is_grayscale_img
-        ):
-            raise HTTPException(
-                422,
-                detail={
-                    "error": "not_a_scan",
-                    "message": (
-                        "This image does not look like a medical scan. "
-                        "Please upload an X-ray, MRI, or CT scan image."
-                    ),
-                    "gate": {"score": scan_cls["confidence"], "source": "cnn_classifier"},
-                },
-            )
-        # GATE 1b: scan-type ka BIG mismatch (>=0.90) ab HARD BLOCK nahi —
-        # warning flag bhejo. Internet X-rays ko MRI/CT confusion se block ho
-        # rahi thin (user screenshots); result + warning dono return karte hain.
-        expected = entry.get("modality")  # fracture->xray, brain->mri, kidney->ct
-        scan_type_warning = None
-        if expected and label != expected and scan_cls["confidence"] >= 0.90:
-            scan_type_warning = (
-                f"Heads-up: this image looks like a {label.upper()}, but the "
-                f"{entry['scan']} analyzer was selected. Result may be unreliable "
-                f"— consider switching to the correct analyzer."
-            )
-        gate = {"passed": True, "score": round(scan_cls["confidence"], 4), "source": "cnn_classifier"}
-    else:
-        # fallback: purana heuristic gate (jab CNN weights mojood na hon)
-        gate = check_image(image)
-        if not gate["passed"]:
-            raise HTTPException(
-                422,
-                detail={
-                    "error": "not_a_scan",
-                    "message": gate["reason"],
-                    "gate": {"score": gate["score"], "source": gate["source"]},
-                },
-            )
+    scan_type_warning = g["warning"]
+    gate = {"passed": True, "score": g["score"], "source": g["source"]}
 
     # ── GATE 2: calibrated confidence ──
     temperature = get_temperature(model_type)
