@@ -40,6 +40,7 @@ from PIL import Image, ImageFile
 import numpy as np
 
 from gate import run_gate
+import scan_check
 
 # model_type -> CNN modality label (scan_type_classifier.CLASSES)
 MODEL_MODALITY = {"fracture": "xray", "brain": "mri", "kidney": "ct"}
@@ -392,7 +393,8 @@ async def predict(
     image = read_upload_image(file)
 
     # ── GATE 1: kya ye sach me medical scan hai? (gate.py — shared with the evaluation notebook) ──
-    g = run_gate(image, entry.get("modality"), entry["scan"])
+    use_scan_check = USE_ONNX and scan_check.available()
+    g = run_gate(image, entry.get("modality"), entry["scan"], use_cnn=not use_scan_check)
     if g["status"] == "rejected":
         raise HTTPException(
             422,
@@ -402,12 +404,32 @@ async def predict(
     scan_type_warning = g["warning"]
     gate = {"passed": True, "score": g["score"], "source": g["source"]}
 
+    # ── GATE 1b: does it look like THIS analyzer's scan type? (scan_check.py) ──
+    # One forward pass gives the features; the result is only produced if the
+    # image looks like the right kind of scan. The same pass is reused below.
+    pre = None
+    if use_scan_check:
+        pre = onnx_engine.forward_with_features(model_type, image)
+        sc = scan_check.check(model_type, pre["pooled"], entry["scan"]) if pre else None
+        if sc:
+            gate = {"passed": True, "score": sc["p_own"], "source": "scan_check",
+                    "looks_like": sc["looks_like"]}
+            if sc["status"] == "rejected":
+                raise HTTPException(
+                    422,
+                    detail={"error": "wrong_scan_type", "message": sc["message"],
+                            "gate": {"score": sc["p_own"], "source": "scan_check",
+                                     "looks_like": sc["looks_like"]}},
+                )
+            if sc["status"] == "warned":
+                scan_type_warning = sc["warning"]
+
     # ── GATE 2: calibrated confidence ──
     temperature = get_temperature(model_type)
 
     if USE_ONNX:
         predicted, confidence, heat, logits = onnx_engine.run_inference(
-            model_type, image, temperature
+            model_type, image, temperature, pre=pre
         )
         gradcam = onnx_engine.overlay_heatmap(image, heat) if heat is not None else None
 
@@ -460,7 +482,7 @@ async def predict(
         "alternatives": alternatives,
         "reliability": reliability,
         "calibration": calibration_info(model_type),
-        "modality_gate": {"score": gate["score"], "source": gate["source"]},
+        "modality_gate": {k: v for k, v in gate.items() if k != "passed"},
         "scan_type_warning": scan_type_warning,
         "scan_type": entry["scan"],
     }

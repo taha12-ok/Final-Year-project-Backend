@@ -42,7 +42,10 @@ def _laplacian_energy(image: Image.Image) -> float:
     ).mean())
 
 
-def run_gate(image: Image.Image, expected_modality: Optional[str], scan_name: str = "") -> Dict[str, Any]:
+def run_gate(image: Image.Image, expected_modality: Optional[str], scan_name: str = "",
+             use_cnn: bool = True) -> Dict[str, Any]:
+    """use_cnn=False: only the colour-photo / noise guard runs (the scan-type
+    decision is then made by scan_check.py on the analyzer's own features)."""
     image = image.convert("RGB")
     scan_cls = classify_scan_type(image)
     s_stats = saturation_stats(image)
@@ -74,6 +77,10 @@ def run_gate(image: Image.Image, expected_modality: Optional[str], scan_name: st
             "warning": None, "label": scan_cls.get("label"),
             "score": 0.0, "source": "color_noise_guard",
         }
+
+    if not use_cnn:
+        return {"status": "passed", "message": None, "warning": None, "label": None,
+                "score": 1.0, "source": "color_noise_guard"}
 
     if scan_cls.get("available"):
         label = scan_cls["label"]

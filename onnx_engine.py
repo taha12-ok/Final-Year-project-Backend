@@ -238,62 +238,82 @@ def _build_am_graph(model_type: str) -> Optional[str]:
     return am_path
 
 
-def _am_with_hook(model_type: str, input_arr: np.ndarray, pred: int) -> Optional[np.ndarray]:
-    """
-    Cached AM session — EK hi forward pass me logits + last-conv activations,
-    FC weights se weight karke 7x7 heatmap (0..1). Eviction-safe.
-    """
+def _am_session(model_type: str) -> Optional[ort.InferenceSession]:
+    sess2 = _am_sessions.get(model_type)
+    if sess2 is None:
+        am_path = _build_am_graph(model_type)
+        if not am_path:
+            return None
+        so = ort.SessionOptions()
+        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        so.intra_op_num_threads = int(os.getenv("ORT_THREADS", "1"))
+        so.inter_op_num_threads = 1
+        so.enable_cpu_mem_arena = os.getenv("ORT_MEM_ARENA", "0") == "1"
+        sess2 = ort.InferenceSession(am_path, sess_options=so, providers=["CPUExecutionProvider"])
+        _am_sessions[model_type] = sess2
+    note_loaded(model_type)
+    return sess2
+
+
+def forward_with_features(model_type: str, image: Image.Image) -> Optional[Dict[str, Any]]:
+    """ONE forward pass that returns the input tensor, the logits and the last
+    conv feature map [2048, 7, 7]. Used for the scan-type check BEFORE the
+    result is produced, then reused by run_inference (no second pass)."""
     try:
-        sess2 = _am_sessions.get(model_type)
+        sess2 = _am_session(model_type)
         if sess2 is None:
-            am_path = _build_am_graph(model_type)
-            if not am_path:
-                return None
-            so = ort.SessionOptions()
-            so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-            so.intra_op_num_threads = int(os.getenv("ORT_THREADS", "1"))
-            so.inter_op_num_threads = 1
-            so.enable_cpu_mem_arena = os.getenv("ORT_MEM_ARENA", "0") == "1"
-            sess2 = ort.InferenceSession(am_path, sess_options=so, providers=["CPUExecutionProvider"])
-            _am_sessions[model_type] = sess2
-        w = _fc_weights_for(model_type)
-        if w is None:
-            print(f"[warn] AM: fc weights unavailable for {model_type}")
             return None
-        # Layout normalize: torch layout [num_classes, 2048] chahiye (w[pred] = row).
-        # Kuch graphs me initializer transposed [2048, num_classes] hota hai.
-        nc = MODELS[model_type]["num_classes"]
-        if w.ndim == 2 and w.shape == (2048, nc):
-            w = np.ascontiguousarray(w.T)
-        if w.ndim != 2 or w.shape != (nc, 2048):
-            print(f"[warn] AM: fc weights {w.shape} unexpected for {model_type} (want ({nc}, 2048))")
-            return None
-        note_loaded(model_type)  # heatmap isi model ka hai — LRU me fresh rakho
+        input_arr = preprocess(image)
         outputs = sess2.run(None, {sess2.get_inputs()[0].name: input_arr})
-        feats = outputs[-1][0]  # appended output = last conv map [C, H, W]
+        feats = outputs[-1][0]
         if feats.ndim != 3:
-            print(f"[warn] AM: unexpected feats ndim {feats.shape} for {model_type}")
             return None
-        # Shape sanity: channels must match fc weight input dim
-        if feats.shape[0] != w.shape[1]:
-            # maybe transposed (H, W, C) — try transpose
-            if feats.shape[2] == w.shape[1]:
-                feats = np.transpose(feats, (2, 0, 1))
-            else:
-                print(f"[warn] AM: feats {feats.shape} vs fc {w.shape} mismatch for {model_type}")
-                return None
-        cam = np.tensordot(w[pred], feats, axes=([0], [0]))  # [7,7]
-        cam = cam - cam.min()
-        if cam.max() > 0:
-            cam = cam / cam.max()
-        return cam.astype(np.float32)
+        if feats.shape[0] != 2048 and feats.shape[2] == 2048:
+            feats = np.transpose(feats, (2, 0, 1))
+        return {"input": input_arr, "logits": outputs[0][0].astype(np.float64), "feats": feats,
+                "pooled": feats.mean(axis=(1, 2))}
+    except Exception as e:
+        print(f"[warn] forward_with_features failed for {model_type}: {e}")
+        return None
+
+
+def _cam_from_feats(model_type: str, feats: np.ndarray, pred: int) -> Optional[np.ndarray]:
+    w = _fc_weights_for(model_type)
+    if w is None:
+        print(f"[warn] AM: fc weights unavailable for {model_type}")
+        return None
+    # Layout normalize: torch layout [num_classes, 2048] chahiye (w[pred] = row).
+    nc = MODELS[model_type]["num_classes"]
+    if w.ndim == 2 and w.shape == (2048, nc):
+        w = np.ascontiguousarray(w.T)
+    if w.ndim != 2 or w.shape != (nc, 2048) or feats.shape[0] != w.shape[1]:
+        print(f"[warn] AM: fc {w.shape} / feats {feats.shape} mismatch for {model_type}")
+        return None
+    cam = np.tensordot(w[pred], feats, axes=([0], [0]))  # [7,7]
+    cam = cam - cam.min()
+    if cam.max() > 0:
+        cam = cam / cam.max()
+    return cam.astype(np.float32)
+
+
+def _am_with_hook(model_type: str, input_arr: np.ndarray, pred: int) -> Optional[np.ndarray]:
+    """Cached AM session — logits + last-conv activations in one pass, CAM 7x7 (0..1)."""
+    try:
+        sess2 = _am_session(model_type)
+        if sess2 is None:
+            return None
+        feats = sess2.run(None, {sess2.get_inputs()[0].name: input_arr})[-1][0]
+        if feats.ndim == 3 and feats.shape[0] != 2048 and feats.shape[2] == 2048:
+            feats = np.transpose(feats, (2, 0, 1))
+        return _cam_from_feats(model_type, feats, pred)
     except Exception as e:
         import traceback
         print(f"[warn] AM heatmap failed for {model_type}: {e}\n{traceback.format_exc()}")
         return None
 
 
-def run_inference(model_type: str, image: Image.Image, temperature: float = 1.0):
+def run_inference(model_type: str, image: Image.Image, temperature: float = 1.0,
+                  pre: Optional[Dict[str, Any]] = None):
     """
     Returns (predicted_idx, confidence_pct, heatmap_7x7_or_None).
     Calibrated softmax + Activation Map heatmap.
@@ -306,7 +326,7 @@ def run_inference(model_type: str, image: Image.Image, temperature: float = 1.0)
     """
     sess = get_session(model_type)
     input_name = sess.get_inputs()[0].name
-    input_arr = preprocess(image)
+    input_arr = pre["input"] if pre else preprocess(image)
 
     views = [input_arr]
     if model_type == "fracture" and TTA_ENABLED:
@@ -316,8 +336,11 @@ def run_inference(model_type: str, image: Image.Image, temperature: float = 1.0)
         views.append(input_arr[:, :, ::-1, ::-1])
 
     logits_sum = None
-    for v in views:
-        out = sess.run(None, {input_name: v})[0][0].astype(np.float64)
+    for k, v in enumerate(views):
+        if k == 0 and pre is not None:
+            out = pre["logits"]  # centre view already computed by forward_with_features
+        else:
+            out = sess.run(None, {input_name: v})[0][0].astype(np.float64)
         logits_sum = out if logits_sum is None else logits_sum + out
     logits = logits_sum / len(views)
 
@@ -331,7 +354,10 @@ def run_inference(model_type: str, image: Image.Image, temperature: float = 1.0)
     predicted = int(order[0])
     confidence = round(float(probs[predicted]) * 100, 2)
 
-    heat = _am_with_hook(model_type, input_arr, predicted)
+    if pre is not None:
+        heat = _cam_from_feats(model_type, pre["feats"], predicted)
+    else:
+        heat = _am_with_hook(model_type, input_arr, predicted)
     return predicted, confidence, heat, logits
 
 

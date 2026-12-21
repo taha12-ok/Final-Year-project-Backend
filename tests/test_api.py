@@ -1,4 +1,5 @@
 import io
+import os
 import types
 
 import numpy as np
@@ -51,17 +52,35 @@ def test_random_noise_rejected_by_gate(client):
     assert r.json()["detail"]["error"] == "not_a_scan"
 
 
+FIX = os.path.join(os.path.dirname(__file__), "fixtures")
+
+
+def _fixture(name: str) -> bytes:
+    with open(os.path.join(FIX, f"test-{name}.png"), "rb") as f:
+        return f.read()
+
+
 @pytest.mark.parametrize("model", ["fracture", "brain", "kidney"])
 def test_predict_response_shape(client, model):
-    r = client.post(f"/predict/{model}", files={"file": ("x.png", _png(_xray_like()), "image/png")})
-    if r.status_code == 422:
-        pytest.skip("synthetic image rejected by the gate on this model")
+    r = client.post(f"/predict/{model}", files={"file": ("x.png", _fixture(model), "image/png")})
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["result"] in main.MODELS[model]["classes"]
     assert 0 <= d["confidence"] <= 100
     assert {"temperature", "learned_temperature", "calibrated"} <= set(d["calibration"])
     assert "inconclusive" in d["reliability"]
+    assert d["modality_gate"]["source"] == "scan_check"
+    assert d["scan_type_warning"] is None
+
+
+@pytest.mark.parametrize("model,image", [
+    ("fracture", "chest"), ("fracture", "brain"), ("brain", "eye"),
+    ("brain", "kidney"), ("kidney", "fracture"), ("kidney", "chest"),
+])
+def test_wrong_scan_type_rejected(client, model, image):
+    r = client.post(f"/predict/{model}", files={"file": ("x.png", _fixture(image), "image/png")})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["error"] == "wrong_scan_type"
 
 
 def test_pdf_escapes_name_and_filename(client):
