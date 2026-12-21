@@ -17,26 +17,36 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker
 
-DATABASE_URL = os.getenv("DATABASE_URL", "")
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+# Neon's "Connect" box can copy the string as  psql 'postgresql://...'  — clean that up
+if DATABASE_URL.lower().startswith("psql "):
+    DATABASE_URL = DATABASE_URL[5:].strip()
+DATABASE_URL = DATABASE_URL.strip("'\"")
 
 # Neon ka raw string `postgresql://...` hota hai — SQLAlchemy ko driver bhi chahiye
 # (psycopg3). Dono schemes accept karo taake user ka paste kiya hua URL seedha chale.
 if DATABASE_URL.startswith("postgresql://"):
     DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1)
 
-if not DATABASE_URL:
-    _engine = None
-    SessionLocal = None
-else:
-    _engine = create_engine(
-        DATABASE_URL,
-        pool_pre_ping=True,
-        pool_recycle=280,
-        pool_size=3,
-        max_overflow=5,
-        connect_args={"connect_timeout": 10} if DATABASE_URL.startswith("postgres") else {},
-    )
-    SessionLocal = sessionmaker(bind=_engine, autoflush=False, expire_on_commit=False)
+_engine = None
+SessionLocal = None
+DB_PARSE_ERROR = ""
+if DATABASE_URL:
+    try:
+        _engine = create_engine(
+            DATABASE_URL,
+            pool_pre_ping=True,
+            pool_recycle=280,
+            pool_size=3,
+            max_overflow=5,
+            connect_args={"connect_timeout": 10} if DATABASE_URL.startswith("postgres") else {},
+        )
+        SessionLocal = sessionmaker(bind=_engine, autoflush=False, expire_on_commit=False)
+    except Exception as _e:   # a malformed URL must not stop the whole API from starting
+        DB_PARSE_ERROR = type(_e).__name__
+        print(f"[startup] DATABASE_URL could not be parsed ({DB_PARSE_ERROR}) — check the value in the hosting dashboard.")
+        _engine = None
+        SessionLocal = None
 
 Base = declarative_base()
 
@@ -180,11 +190,24 @@ class UserSetting(Base):
     reminder_email = Column(String(255), default="")  # khaali = account email
 
 
+DB_STATUS = "not_configured"
+
+
 def init_db():
+    """Create tables. Never crashes the app: a bad DATABASE_URL is logged and
+    reported by /health, so the server still starts and can be diagnosed."""
+    global DB_STATUS
     if _engine is None:
+        DB_STATUS = f"error: bad DATABASE_URL ({DB_PARSE_ERROR})" if DB_PARSE_ERROR else "not_configured"
         return False
-    Base.metadata.create_all(_engine)
-    return True
+    try:
+        Base.metadata.create_all(_engine)
+        DB_STATUS = "ok"
+        return True
+    except Exception as e:
+        DB_STATUS = f"error: {type(e).__name__}"
+        print(f"[startup] DATABASE ERROR — check DATABASE_URL (no quotes, no 'psql' prefix): {e}")
+        return False
 
 
 def get_db():

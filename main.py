@@ -260,7 +260,7 @@ def preload():
     if init_db():
         print("[startup] Database ready (Neon Postgres).")
     else:
-        print("[startup] WARNING: DATABASE_URL not set — user features disabled.")
+        print("[startup] WARNING: database not available — user features disabled (see /health).")
     if os.getenv("PRELOAD_MODELS", "0") == "1":
         if USE_ONNX:
             onnx_engine.preload_all()
@@ -337,7 +337,8 @@ def home():
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "device": "onnx-cpu" if USE_ONNX else str(DEVICE),
+    import database as _database
+    return {"status": "ok", "database": _database.DB_STATUS, "device": "onnx-cpu" if USE_ONNX else str(DEVICE),
             "engine": "onnx" if USE_ONNX else "torch", "time": datetime.utcnow().isoformat() + "Z"}
 
 
