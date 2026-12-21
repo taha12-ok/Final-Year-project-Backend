@@ -164,8 +164,14 @@ def preload_all() -> None:
 
 
 def preprocess(image: Image.Image) -> np.ndarray:
-    """Backend transform mirror: resize 224 + ImageNet normalize. NCHW float32."""
-    img = image.convert("RGB").resize((224, 224), Image.BILINEAR)
+    """Mirror of the notebook's eval transform:
+    Grayscale(3) → Resize(224) → ToTensor → ImageNet normalize. NCHW float32.
+
+    Training converted every image to grayscale (replicated to 3 channels), so
+    inference must do the same — otherwise colour images (tinted MRIs, phone
+    photos of a screen) reach the model in a form it never saw in training.
+    """
+    img = image.convert("L").convert("RGB").resize((224, 224), Image.BILINEAR)
     arr = np.asarray(img).astype(np.float32) / 255.0  # HWC 0..1
     arr = (arr - IMAGENET_MEAN) / IMAGENET_STD
     arr = np.transpose(arr, (2, 0, 1))[np.newaxis, ...]  # 1 C H W
