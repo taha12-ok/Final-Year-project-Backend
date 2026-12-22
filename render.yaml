@@ -1,0 +1,43 @@
+# Render Blueprint — optional permanent host for the MedAI backend (free plan).
+# Render → New → Blueprint → pick this repo. Secrets marked sync:false are asked for once.
+services:
+  - type: web
+    name: medai-backend            # URL becomes https://medai-backend.onrender.com (or with a suffix if taken)
+    runtime: docker
+    dockerfilePath: ./Dockerfile.free
+    plan: free                     # 0.1 CPU, 512 MB RAM, sleeps after 15 min idle (~1 min to wake)
+    region: singapore              # closest Render region to Pakistan
+    branch: main
+    autoDeploy: true
+    healthCheckPath: /health
+    envVars:
+      - key: MAX_LOADED_MODELS     # 512 MB fits all three models (~250 MB measured)
+        value: "3"
+      - key: PRELOAD_MODELS
+        value: "1"
+      - key: ORT_THREADS
+        value: "1"
+      - key: TRUSTED_PROXY_HOPS
+        value: "1"
+      - key: ALLOWED_ORIGINS
+        value: https://final-year-project-medai.vercel.app,http://localhost:3000
+      - key: LLM_PROVIDER
+        value: groq
+      - key: LLM_TRIAGE_PROVIDER
+        value: gemini
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ADMIN_USERNAME
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: GMAIL_USER
+        sync: false
+      - key: GMAIL_APP_PASSWORD
+        sync: false
