@@ -29,7 +29,7 @@ for i,(path,c,split,src) in enumerate(rows):
         im=Image.open(path); im.load(); im=im.convert('RGB')
     except Exception as e:
         print('skip',path,e); continue
-    outs=sess.run(None,{iname:oe.preprocess(im)})
+    outs=sess.run(None,{iname:oe.preprocess(im,oe.input_size(model))})
     f=outs[-1][0]
     X.append(f.mean(axis=(1,2)).astype(np.float32)); keep.append((path,c,split,src,outs[0][0].tolist()))
     if i%200==0: print(model,i,len(rows),flush=True)

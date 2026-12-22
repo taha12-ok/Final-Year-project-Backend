@@ -1,5 +1,31 @@
 # MedAI: model evaluation report (21 Dec 2026)
 
+## Update, 22 Dec 2026: new fracture and kidney models (v5)
+
+The fracture and kidney models were retrained on images from several hospitals and replaced. The brain model did not change. **Sections 1 to 5 describe the models before this change**, so for fracture and kidney use this table.
+
+Scores are balanced accuracy (the average of the per-class hit rates) of the int8 files the site runs, through `tools/evaluation/v5_site_files.py`. "Old" is the previous live model on the same images.
+
+| Model | Image source | Used in v5 training? | n | Old | **New** |
+|---|---|---|---|---|---|
+| Fracture | FracAtlas | yes, other image groups | 901 | 64.8% | **82.4%** |
+| Fracture | GRAZPEDWRI-DX (children, wrist) | yes, other patients | 690 | 68.8% | **90.1%** |
+| Fracture | Multi-Region (the old training source) | yes, other image groups | 417 | 99.6% | **98.0%** |
+| Fracture | **KAUH (children), never seen** | **no** | 1,211 | 50.9% | **70.6%** |
+| Kidney | Yildirim (stone or normal) | yes, held-out part | 364 | 47.9% | **95.0%** |
+| Kidney | KiTS19 (tumour or normal) | yes, other patients | 221 | 34.5% | **71.6%** |
+| Kidney | Iraq | yes, other image groups | 352 | 44.6% | **97.2%** |
+| Kidney | Dhaka (the old training source) | yes, other image groups | 971 | 100% | **94.9%** |
+
+How to read this:
+- **The honest number for a new hospital is the KAUH row, about 71%.** The other rows come from hospitals the model has seen, with test patients or image groups kept out of training.
+- **No kidney source was left unseen**, so the kidney score at a new hospital is unknown.
+- KiTS19: 60.8% of the tumours are found (the old model found none). About 4 in 10 are still missed. The test part has only about 42 patients.
+- The old models score higher on their own training source partly because they were trained on it with a per-image split.
+- FracAtlas is no longer an unseen source, because part of it is now in training.
+- Confidence: the kidney model learned T = 2.02 and production applies it. On KiTS19 the calibration error (ECE) falls from 0.166 to 0.079. Fracture learned T = 0.82, which production raises to 1.
+- FracAtlas, Multi-Region, Dhaka and Iraq have no patient IDs. They were split by look-alike image groups, so a patient could still be on both sides.
+
 This report answers the question an examiner will ask: **"How do you know your accuracy?"**
 
 Everything below was run on the **exact deployed pipeline**:

@@ -13,10 +13,14 @@ RUN pip install --no-cache-dir -r requirements-free.txt
 
 COPY . .
 
-# LRU memory cap: 256MB RAM me 2 models loaded rehte hain, teesra demand pe swap hota hai
+# Heatmap graphs build-time par banao: startup par onnx.load se RAM ~290MB tak jati thi
+RUN python -c "import onnx_engine as e; [e._build_am_graph(m) for m in e.MODELS]"
+
+# LRU memory cap: 256MB RAM me 1 model loaded rehta hai, doosra demand pe ~0.3s me load hota hai.
+# 384px fracture model ko 2 loaded models ke sath ~25MB zyada peak RAM chahiye hoti hai.
 # TTA_ENABLED=1: fracture model 3-view test-time augmentation (OOD false-positive fix)
 ENV PRELOAD_MODELS=1 \
-    MAX_LOADED_MODELS=2 \
+    MAX_LOADED_MODELS=1 \
     ORT_THREADS=1 \
     ORT_MEM_ARENA=0 \
     TTA_ENABLED=1 \
