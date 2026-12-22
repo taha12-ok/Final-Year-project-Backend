@@ -17,21 +17,18 @@ Solution:
 
 Ye file backend ke run_inference se call hoti hai.
 
-IMPORTANT — current status (Dec 2026 audit):
-  The Kaggle notebook learned T < 1 for all three models (fracture 0.47,
-  brain 0.59, kidney 0.29). T < 1 SHARPENS confidence; it comes from training
-  with label_smoothing=0.05, which makes the raw softmax under-confident on the
-  validation set. Because sharpening makes out-of-domain images look even more
-  certain, production applies a floor of T = 1.0 by default — which means the
-  deployed confidence is the RAW softmax (no calibration).
+IMPORTANT — current status (v5 fracture and kidney models, Dec 2026):
+  Learned T: fracture 0.82, brain 0.59, kidney 2.02. T < 1 SHARPENS confidence,
+  and that makes out-of-domain images look even more certain, so production
+  applies a floor of T = 1.0 by default:
+    fracture, brain → RAW softmax (no calibration)
+    kidney          → T = 2.02, so its confidence is really calibrated (lower)
 
   CALIBRATION_MODE env:
-    "floor"   (default) T = max(1, learned)  → effectively uncalibrated today
+    "floor"   (default) T = max(1, learned)
     "learned" T = learned value (0.05–5)     → true temperature scaling
     "off"     T = 1.0
-  The honest fix is to retrain without label smoothing (or keep it and use
-  "learned") and report ECE before/after. Until then, do not call the
-  confidence "calibrated".
+  Do not call the fracture or brain confidence "calibrated".
 """
 
 from __future__ import annotations

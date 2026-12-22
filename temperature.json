@@ -1,11 +1,11 @@
 {
   "fracture": {
-    "temperature": 0.4713
+    "temperature": 0.8169
   },
   "brain": {
     "temperature": 0.5943
   },
   "kidney": {
-    "temperature": 0.2893
+    "temperature": 2.0211
   }
 }

@@ -3,7 +3,7 @@ onnx_engine.py — Lightweight ONNX inference engine (free-tier deployment)
 ==========================================================================
 Ye module torch KE BAGAIR chalta hai — sirf onnxruntime + numpy + PIL.
 Free-tier RAM profile (Back4App Containers 256MB / Render 512MB):
-  - MAX_LOADED_MODELS env (default 3; Back4App image pe 2) — LRU eviction:
+  - MAX_LOADED_MODELS env (default 3; Back4App image pe 1) — LRU eviction:
     sab se purana model session demand pe unload hota hai, dobara request pe
     khud load (~0.3s). Isliye 256MB me bhi teeno models available rehte hain.
   - ORT threads 1 + memory arena off — ORT ka resident RAM minimum.
@@ -11,7 +11,7 @@ Free-tier RAM profile (Back4App Containers 256MB / Render 512MB):
     clear hota hai; logits + activations EK hi forward pass me aate hain.
 
 Models: {model}_model_int8.onnx (dynamic int8 quantized — ~24MB each)
-Fallback: {model}_model.onnx (fp32)
+Fallback: {model}_model.onnx (fp32; sirf brain ki file repo me hai)
 
 Grad-CAM replacement: Activation Mapping (AM) — last conv feature maps ko
 predicted class ke FC weights se weight karke heatmap banate hain.
@@ -37,8 +37,9 @@ DEVICE_TAG = "onnx-cpu"
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
-# ResNet50 last bottleneck block output: 2048 channels @ 7x7 (224 input)
-LAST_CONV_SHAPE = (2048, 7, 7)
+# Input side in pixels when a MODELS entry has no "size". The last conv map is
+# size/32 cells wide: 7x7 at 224, 12x12 at 384.
+DEFAULT_SIZE = 224
 
 _sessions: Dict[str, ort.InferenceSession] = {}
 _am_sessions: Dict[str, ort.InferenceSession] = {}
@@ -60,6 +61,7 @@ MODELS = {
         "classes": ["Fractured", "Not Fractured"],
         "scan": "X-ray",
         "num_classes": 2,
+        "size": 384,  # v5 fracture model was trained at 384 px
     },
     "brain": {
         "onnx": "brain_model_int8.onnx",
@@ -171,15 +173,20 @@ def preload_all() -> None:
             print(f"[startup] ⚠️ {k}: ONNX load FAILED: {e}")
 
 
-def preprocess(image: Image.Image) -> np.ndarray:
+def input_size(model_type: str) -> int:
+    """Input side in pixels the model was trained and exported at."""
+    return MODELS[model_type].get("size", DEFAULT_SIZE)
+
+
+def preprocess(image: Image.Image, size: int = DEFAULT_SIZE) -> np.ndarray:
     """Mirror of the notebook's eval transform:
-    Grayscale(3) → Resize(224) → ToTensor → ImageNet normalize. NCHW float32.
+    Grayscale(3) → Resize(size) → ToTensor → ImageNet normalize. NCHW float32.
 
     Training converted every image to grayscale (replicated to 3 channels), so
     inference must do the same — otherwise colour images (tinted MRIs, phone
     photos of a screen) reach the model in a form it never saw in training.
     """
-    img = image.convert("L").convert("RGB").resize((224, 224), Image.BILINEAR)
+    img = image.convert("L").convert("RGB").resize((size, size), Image.BILINEAR)
     arr = np.asarray(img).astype(np.float32) / 255.0  # HWC 0..1
     arr = (arr - IMAGENET_MEAN) / IMAGENET_STD
     arr = np.transpose(arr, (2, 0, 1))[np.newaxis, ...]  # 1 C H W
@@ -257,13 +264,13 @@ def _am_session(model_type: str) -> Optional[ort.InferenceSession]:
 
 def forward_with_features(model_type: str, image: Image.Image) -> Optional[Dict[str, Any]]:
     """ONE forward pass that returns the input tensor, the logits and the last
-    conv feature map [2048, 7, 7]. Used for the scan-type check BEFORE the
+    conv feature map [2048, size/32, size/32]. Used for the scan-type check BEFORE the
     result is produced, then reused by run_inference (no second pass)."""
     try:
         sess2 = _am_session(model_type)
         if sess2 is None:
             return None
-        input_arr = preprocess(image)
+        input_arr = preprocess(image, input_size(model_type))
         outputs = sess2.run(None, {sess2.get_inputs()[0].name: input_arr})
         feats = outputs[-1][0]
         if feats.ndim != 3:
@@ -289,7 +296,7 @@ def _cam_from_feats(model_type: str, feats: np.ndarray, pred: int) -> Optional[n
     if w.ndim != 2 or w.shape != (nc, 2048) or feats.shape[0] != w.shape[1]:
         print(f"[warn] AM: fc {w.shape} / feats {feats.shape} mismatch for {model_type}")
         return None
-    cam = np.tensordot(w[pred], feats, axes=([0], [0]))  # [7,7]
+    cam = np.tensordot(w[pred], feats, axes=([0], [0]))
     cam = cam - cam.min()
     if cam.max() > 0:
         cam = cam / cam.max()
@@ -297,7 +304,7 @@ def _cam_from_feats(model_type: str, feats: np.ndarray, pred: int) -> Optional[n
 
 
 def _am_with_hook(model_type: str, input_arr: np.ndarray, pred: int) -> Optional[np.ndarray]:
-    """Cached AM session — logits + last-conv activations in one pass, CAM 7x7 (0..1)."""
+    """Cached AM session — logits + last-conv activations in one pass, coarse CAM (0..1)."""
     try:
         sess2 = _am_session(model_type)
         if sess2 is None:
@@ -315,7 +322,7 @@ def _am_with_hook(model_type: str, input_arr: np.ndarray, pred: int) -> Optional
 def run_inference(model_type: str, image: Image.Image, temperature: float = 1.0,
                   pre: Optional[Dict[str, Any]] = None):
     """
-    Returns (predicted_idx, confidence_pct, heatmap_7x7_or_None).
+    Returns (predicted_idx, confidence_pct, coarse_heatmap_or_None).
     Calibrated softmax + Activation Map heatmap.
 
     TTA (test-time augmentation): X-ray model ke liye 3 views (center,
@@ -326,7 +333,7 @@ def run_inference(model_type: str, image: Image.Image, temperature: float = 1.0,
     """
     sess = get_session(model_type)
     input_name = sess.get_inputs()[0].name
-    input_arr = pre["input"] if pre else preprocess(image)
+    input_arr = pre["input"] if pre else preprocess(image, input_size(model_type))
 
     views = [input_arr]
     if model_type == "fracture" and TTA_ENABLED:
@@ -362,7 +369,7 @@ def run_inference(model_type: str, image: Image.Image, temperature: float = 1.0,
 
 
 def overlay_heatmap(image: Image.Image, heat: np.ndarray) -> Optional[str]:
-    """7x7 heatmap ko image pe overlay karke base64 JPEG (PIL — cv2-free)."""
+    """Coarse heatmap ko image pe overlay karke base64 JPEG (PIL — cv2-free)."""
     try:
         import base64
         import io

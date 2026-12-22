@@ -7,111 +7,148 @@
     "Stone",
     "Tumor"
   ],
-  "accuracy": 1.0,
-  "best_val_accuracy": 1.0,
+  "accuracy": 0.9214,
+  "test_accuracy": 0.9214,
+  "best_val_accuracy": 0.8925,
   "per_class_f1": {
-    "Cyst": 1.0,
-    "Normal": 1.0,
-    "Stone": 1.0,
-    "Tumor": 1.0
+    "Cyst": 0.9747,
+    "Normal": 0.8935,
+    "Stone": 0.9612,
+    "Tumor": 0.8587
   },
   "per_class_f1_by_index": [
-    1.0,
-    1.0,
-    1.0,
-    1.0
+    0.9747,
+    0.8935,
+    0.9612,
+    0.8587
   ],
-  "macro_f1": 1.0,
+  "macro_f1": 0.922,
   "confusion_matrix": [
     [
-      371,
-      0,
-      0,
+      347,
+      1,
+      11,
       0
     ],
     [
       0,
-      508,
-      0,
+      554,
+      9,
+      22
+    ],
+    [
+      3,
+      19,
+      532,
       0
     ],
     [
-      0,
-      0,
-      137,
-      0
-    ],
-    [
-      0,
-      0,
-      0,
-      229
+      3,
+      81,
+      1,
+      325
     ]
   ],
-  "temperature": 0.2893,
-  "epochs_run": 10,
+  "temperature": 2.0211,
+  "epochs_run": 14,
   "history": [
     {
       "epoch": 1,
-      "train_loss": 0.4291540635499,
-      "val_loss": 0.28438836144635,
-      "val_acc": 0.9919678714859438
+      "train_loss": 0.7424457620650051,
+      "val_acc": 0.7403469170328711
     },
     {
       "epoch": 2,
-      "train_loss": 0.28078135437350427,
-      "val_loss": 0.26839995781580606,
-      "val_acc": 0.9927710843373494
+      "train_loss": 0.21528991040858356,
+      "val_acc": 0.8259759638162458
     },
     {
       "epoch": 3,
-      "train_loss": 0.26500082971485517,
-      "val_loss": 0.26628974920295806,
-      "val_acc": 0.9967871485943776
+      "train_loss": 0.1560667097209928,
+      "val_acc": 0.88269093442445
     },
     {
       "epoch": 4,
-      "train_loss": 0.2624475578554858,
-      "val_loss": 0.25326266183431845,
-      "val_acc": 0.9991967871485944
+      "train_loss": 0.12486444703517433,
+      "val_acc": 0.8388302261170426
     },
     {
       "epoch": 5,
-      "train_loss": 0.2557758892777456,
-      "val_loss": 0.24909448642807314,
-      "val_acc": 0.9991967871485944
+      "train_loss": 0.09919266196535552,
+      "val_acc": 0.8599751116234263
     },
     {
       "epoch": 6,
-      "train_loss": 0.2504669695362215,
-      "val_loss": 0.2472500201688713,
-      "val_acc": 1.0
+      "train_loss": 0.0862347017475628,
+      "val_acc": 0.8577183994650099
     },
     {
       "epoch": 7,
-      "train_loss": 0.25085003820707064,
-      "val_loss": 0.2488713221617013,
-      "val_acc": 0.9991967871485944
+      "train_loss": 0.08376129264420366,
+      "val_acc": 0.8893307309914208
     },
     {
       "epoch": 8,
-      "train_loss": 0.24841953710457942,
-      "val_loss": 0.2459606770530762,
-      "val_acc": 1.0
+      "train_loss": 0.06272649622577078,
+      "val_acc": 0.8682526494069216
     },
     {
       "epoch": 9,
-      "train_loss": 0.2471320980365806,
-      "val_loss": 0.24630283390183047,
-      "val_acc": 1.0
+      "train_loss": 0.05763572486326656,
+      "val_acc": 0.8862696426564303
     },
     {
       "epoch": 10,
-      "train_loss": 0.24727225203670236,
-      "val_loss": 0.2458231626744251,
-      "val_acc": 1.0
+      "train_loss": 0.04000038206378088,
+      "val_acc": 0.8828593151495611
+    },
+    {
+      "epoch": 11,
+      "train_loss": 0.04044632405480918,
+      "val_acc": 0.8925024188295007
+    },
+    {
+      "epoch": 12,
+      "train_loss": 0.03331134310938458,
+      "val_acc": 0.8894519921091755
+    },
+    {
+      "epoch": 13,
+      "train_loss": 0.03212756057952177,
+      "val_acc": 0.8802056416273182
+    },
+    {
+      "epoch": 14,
+      "train_loss": 0.026754069555411365,
+      "val_acc": 0.8852072488750528
     }
   ],
-  "trained_with": "balanced classes, class weights, label smoothing, augmentation, early stopping",
-  "test_accuracy": 0.9992
+  "trained_with": "v5: several hospitals, split by patient or look-alike group, early stopping",
+  "test_note": "int8 website model on held-out patients or groups of all training sources; val_acc is the mean balanced accuracy over sources",
+  "by_source": {
+    "dhaka": {
+      "kind": "test",
+      "n": 971,
+      "accuracy": 0.9372,
+      "balanced_accuracy": 0.9489
+    },
+    "iraq": {
+      "kind": "test",
+      "n": 352,
+      "accuracy": 0.9716,
+      "balanced_accuracy": 0.9722
+    },
+    "kits19": {
+      "kind": "test",
+      "n": 221,
+      "accuracy": 0.724,
+      "balanced_accuracy": 0.7157
+    },
+    "yildirim": {
+      "kind": "test",
+      "n": 364,
+      "accuracy": 0.9505,
+      "balanced_accuracy": 0.9495
+    }
+  }
 }

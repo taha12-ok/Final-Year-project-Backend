@@ -9,9 +9,10 @@ logistic-regression head on those features says what the image looks like:
 
 and the analyzer only answers when the image looks like its own scan type.
 
-Trained on ~1,700 images and tested on ~980 held-out images from public datasets
-(see docs/scan_check_report.md). Weights: scan_check.npz (~0.2 MB). No extra model
-pass is needed, so it adds almost no time or memory.
+Trained on ~1,650 images (plus ~500 correct scans from more hospitals for fracture
+and kidney) and tested on ~980 held-out images (see docs/scan_check_report.md).
+Weights: scan_check.npz (~0.2 MB). No extra model pass is needed, so it adds
+almost no time or memory.
 
 Decision (per analyzer, P = probability of "its own" scan type):
     P >= PASS_AT           -> passed
@@ -29,9 +30,10 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PATH = os.path.join(BASE_DIR, "scan_check.npz")
 ENABLED = os.getenv("SCAN_CHECK", "1") != "0"
 PASS_AT = float(os.getenv("SCAN_CHECK_PASS_AT", "0.5"))
-# Reject threshold per analyzer. Brain/kidney held-out scans all score >= 0.5, so
-# a stricter 0.3 costs nothing there; bone X-rays need the lenient 0.1 because
-# shoulder films partly look like chest X-rays (see docs/scan_check_report.md).
+# Reject threshold per analyzer. Held-out brain and kidney scans score >= 0.5
+# (except about 4% of one kidney source), so a stricter 0.3 costs little there.
+# Bone X-rays keep the lenient 0.1 because shoulder films partly look like chest
+# X-rays (see docs/scan_check_report.md).
 _REJECT_DEFAULT = {"fracture": 0.1, "brain": 0.3, "kidney": 0.3}
 _REJECT_ENV = os.getenv("SCAN_CHECK_REJECT_BELOW")
 

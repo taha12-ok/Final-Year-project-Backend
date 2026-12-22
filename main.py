@@ -682,7 +682,7 @@ async def _build_pdf_response(image: Image.Image, p: dict):
         ], [
             Paragraph("Original Scan", ParagraphStyle('cap', fontSize=9, alignment=TA_CENTER, textColor=colors.grey)),
             Spacer(1, 1),
-            Paragraph("AI Focus Area (CAM heatmap, coarse 7x7)", ParagraphStyle('cap', fontSize=9, alignment=TA_CENTER, textColor=colors.grey)),
+            Paragraph("AI Focus Area (CAM heatmap, coarse)", ParagraphStyle('cap', fontSize=9, alignment=TA_CENTER, textColor=colors.grey)),
         ]]
         img_table = Table(images_data, colWidths=[img_w+0.2*inch, 0.3*inch, img_w+0.2*inch])
         img_table.setStyle(TableStyle([
