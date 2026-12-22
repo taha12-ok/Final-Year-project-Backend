@@ -32,7 +32,7 @@ The test images of the v5 models, all of the correct type. The last column shows
 | Kidney | Yildirim | 364 | 0% | 0.3% |
 | Kidney | KiTS19 | 221 | 0% | **96.8%** |
 
-The demo images on the site (`test-*.png`) all pass on their own analyzer. Every demo image of a different type is rejected: chest, eye, breast and skin images on all three analyzers, and each demo scan on the other two analyzers.
+The demo images on the site (`test-*.png`) all pass on their own analyzer. The chest, eye and skin demo images are rejected on all three analyzers, and so is each demo scan on the other two. The breast demo image is rejected on brain and kidney, but on fracture it gets a result with the caution banner (it scores 0.42).
 
 The brain row was measured with a 0.1 reject line. Brain now uses 0.3. Its correct scans all scored at least 0.5, so the stricter line rejects at least as many wrong scans and no correct scans in this test. Fracture and kidney were measured with the lines in use.
 

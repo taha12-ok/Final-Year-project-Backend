@@ -24,6 +24,7 @@ How to read this:
 - The old models score higher on their own training source partly because they were trained on it with a per-image split.
 - FracAtlas is no longer an unseen source, because part of it is now in training.
 - Confidence: the kidney model learned T = 2.02 and production applies it. On KiTS19 the calibration error (ECE) falls from 0.166 to 0.079. Fracture learned T = 0.82, which production raises to 1.
+- The kidney file in the repository stores the tested weights as signed numbers (`tools/evaluation/signed_weights.py`), because the original file gave nonsense on Intel CPUs with AMX. The predictions are the same: on an emulated older CPU, 10 of 10 images gave the same class, with scores within 0.02.
 - FracAtlas, Multi-Region, Dhaka and Iraq have no patient IDs. They were split by look-alike image groups, so a patient could still be on both sides.
 
 This report answers the question an examiner will ask: **"How do you know your accuracy?"**

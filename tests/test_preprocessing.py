@@ -24,6 +24,13 @@ def test_each_model_gets_its_trained_input_size():
         assert list(arr.shape[2:]) == shape[2:], name
 
 
+def test_logits_are_sane_on_this_cpu():
+    """Some int8 weight formats give logits of -100,000 on some CPUs (tools/evaluation/signed_weights.py)."""
+    for name in onnx_engine.MODELS:
+        logits = onnx_engine.forward_with_features(name, _colour_image())["logits"]
+        assert np.abs(logits).max() < 100, (name, logits)
+
+
 def test_preprocess_matches_training_grayscale():
     """Training used Grayscale(3): a colour image must give the same tensor as its gray version."""
     img = _colour_image()

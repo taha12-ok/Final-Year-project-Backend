@@ -11,7 +11,7 @@ Free-tier RAM profile (Back4App Containers 256MB / Render 512MB):
     clear hota hai; logits + activations EK hi forward pass me aate hain.
 
 Models: {model}_model_int8.onnx (dynamic int8 quantized — ~24MB each)
-Fallback: {model}_model.onnx (fp32)
+Fallback: {model}_model.onnx (fp32; sirf brain ki file repo me hai)
 
 Grad-CAM replacement: Activation Mapping (AM) — last conv feature maps ko
 predicted class ke FC weights se weight karke heatmap banate hain.

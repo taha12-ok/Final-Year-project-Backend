@@ -5,109 +5,113 @@
     "Fractured",
     "Not Fractured"
   ],
-  "accuracy": 0.9946,
-  "best_val_accuracy": 0.9968,
+  "accuracy": 0.9158,
+  "test_accuracy": 0.9158,
+  "best_val_accuracy": 0.9206,
   "per_class_f1": {
-    "Fractured": 0.9946,
-    "Not Fractured": 0.9946
+    "Fractured": 0.867,
+    "Not Fractured": 0.9384
   },
   "per_class_f1_by_index": [
-    0.9946,
-    0.9946
+    0.867,
+    0.9384
   ],
-  "macro_f1": 0.9946,
+  "macro_f1": 0.9027,
   "confusion_matrix": [
     [
-      458,
-      3
+      551,
+      79
     ],
     [
-      2,
-      462
+      90,
+      1288
     ]
   ],
-  "temperature": 0.4713,
-  "epochs_run": 13,
+  "temperature": 0.8169,
+  "epochs_run": 11,
   "history": [
     {
       "epoch": 1,
-      "train_loss": 0.34774159072600885,
-      "val_loss": 0.1659059908422264,
-      "val_acc": 0.9794594594594594
+      "train_loss": 0.5601218608447484,
+      "val_acc": 0.7394961561905428
     },
     {
       "epoch": 2,
-      "train_loss": 0.26676644171014563,
-      "val_loss": 0.14033101481360358,
-      "val_acc": 0.9891891891891892
+      "train_loss": 0.31898151082651954,
+      "val_acc": 0.8511134125397408
     },
     {
       "epoch": 3,
-      "train_loss": 0.24765437766676038,
-      "val_loss": 0.13926195605381114,
-      "val_acc": 0.9891891891891892
+      "train_loss": 0.2393031349352428,
+      "val_acc": 0.8894009533791508
     },
     {
       "epoch": 4,
-      "train_loss": 0.234644396669692,
-      "val_loss": 0.1426088294306317,
-      "val_acc": 0.9881081081081081
+      "train_loss": 0.22488449773618152,
+      "val_acc": 0.8760534581784434
     },
     {
       "epoch": 5,
-      "train_loss": 0.22545485696733825,
-      "val_loss": 0.11904923427749324,
-      "val_acc": 0.9956756756756757
+      "train_loss": 0.1899533267532076,
+      "val_acc": 0.9177147516245059
     },
     {
       "epoch": 6,
-      "train_loss": 0.21480779216397322,
-      "val_loss": 0.1263752321375383,
-      "val_acc": 0.9935135135135135
+      "train_loss": 0.17737612026078362,
+      "val_acc": 0.8837042690117753
     },
     {
       "epoch": 7,
-      "train_loss": 0.20669763693330165,
-      "val_loss": 0.1199491260261149,
-      "val_acc": 0.9956756756756757
+      "train_loss": 0.15389277562499046,
+      "val_acc": 0.9206011747407471
     },
     {
       "epoch": 8,
-      "train_loss": 0.19354355794439332,
-      "val_loss": 0.12166632970442642,
-      "val_acc": 0.9945945945945946
+      "train_loss": 0.12974142163991928,
+      "val_acc": 0.9031960550833776
     },
     {
       "epoch": 9,
-      "train_loss": 0.18702867430398812,
-      "val_loss": 0.11879116643119503,
-      "val_acc": 0.9967567567567568
+      "train_loss": 0.11164035901427269,
+      "val_acc": 0.9046935181845552
     },
     {
       "epoch": 10,
-      "train_loss": 0.17714246349186252,
-      "val_loss": 0.11885289729446978,
-      "val_acc": 0.9956756756756757
+      "train_loss": 0.10921584327306066,
+      "val_acc": 0.91813054684394
     },
     {
       "epoch": 11,
-      "train_loss": 0.16855319522475215,
-      "val_loss": 0.12050243500116709,
-      "val_acc": 0.9967567567567568
-    },
-    {
-      "epoch": 12,
-      "train_loss": 0.16345990614701417,
-      "val_loss": 0.11947549631466736,
-      "val_acc": 0.9956756756756757
-    },
-    {
-      "epoch": 13,
-      "train_loss": 0.15816301390212778,
-      "val_loss": 0.11876801853244369,
-      "val_acc": 0.9945945945945946
+      "train_loss": 0.08273153803178242,
+      "val_acc": 0.9085538654668666
     }
   ],
-  "trained_with": "balanced classes, class weights, label smoothing, augmentation, early stopping",
-  "test_accuracy": 0.9842
+  "trained_with": "v5: several hospitals, split by patient or look-alike group, early stopping",
+  "test_note": "int8 website model on held-out patients or groups of all training sources; val_acc is the mean balanced accuracy over sources",
+  "by_source": {
+    "fracatlas": {
+      "kind": "test",
+      "n": 901,
+      "accuracy": 0.8979,
+      "balanced_accuracy": 0.8242
+    },
+    "graz": {
+      "kind": "test",
+      "n": 690,
+      "accuracy": 0.9,
+      "balanced_accuracy": 0.9012
+    },
+    "multi": {
+      "kind": "test",
+      "n": 417,
+      "accuracy": 0.9808,
+      "balanced_accuracy": 0.9802
+    },
+    "kauh": {
+      "kind": "unseen",
+      "n": 1211,
+      "accuracy": 0.706,
+      "balanced_accuracy": 0.7063
+    }
+  }
 }

@@ -8,9 +8,17 @@ def test_floor_mode_never_sharpens(monkeypatch):
     importlib.reload(calibration)
     for m in ("fracture", "brain", "kidney"):
         assert calibration.get_temperature(m) >= 1.0
+    for m in ("fracture", "brain"):
         info = calibration.calibration_info(m)
         assert info["learned_temperature"] < 1.0      # what the notebook produced
         assert info["calibrated"] is False            # honest: nothing applied
+
+
+def test_floor_mode_applies_learned_t_above_one(monkeypatch):
+    monkeypatch.setenv("CALIBRATION_MODE", "floor")
+    importlib.reload(calibration)
+    assert calibration.get_temperature("kidney") == calibration.get_learned_temperature("kidney") > 1.0
+    assert calibration.calibration_info("kidney")["calibrated"] is True
 
 
 def test_learned_mode_applies_learned_t(monkeypatch):
