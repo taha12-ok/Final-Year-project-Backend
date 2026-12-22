@@ -1583,18 +1583,21 @@ _TRIAGE_RANK = {"green": 0, "amber": 1, "red": 2}
 async def _llm_triage(text: str) -> dict | None:
     """Urgency from the first configured model (same prompt as the benchmark). None on failure."""
     import assistant_benchmark as _ab
-    order = llm.chat_order()
-    if not order:
-        return None
-    provider, model = order[0]
-    try:
-        reply = await llm.complete(provider, model, _ab.PROMPT, [{"role": "user", "content": text[:1200]}],
-                                   max_tokens=300, temperature=0, timeout=12)
-        u = _ab._parse(reply)["urgency"]
-        return dict(_TRIAGE_FROM_URGENCY[u], source="ai") if u else None
-    except Exception as e:
-        print(f"[warn] llm triage failed: {e}")
-        return None
+    # Provider for the urgency check: LLM_TRIAGE_PROVIDER (default gemini — 100% emergency
+    # recall in the 22 Dec benchmark), then the rest as fallback.
+    first = os.getenv("LLM_TRIAGE_PROVIDER", "gemini").strip().lower()
+    order = [(p, llm.models_for(p)[0]) for p in [first] + [x for x in llm.PROVIDERS if x != first]
+             if p in llm.PROVIDERS and llm.key_for(p)]
+    for provider, model in order[:2]:
+        try:
+            reply = await llm.complete(provider, model, _ab.PROMPT, [{"role": "user", "content": text[:1200]}],
+                                       max_tokens=600, temperature=0, timeout=12)
+            u = _ab._parse(reply)["urgency"]
+            if u:
+                return dict(_TRIAGE_FROM_URGENCY[u], source=f"ai:{provider}")
+        except Exception as e:
+            print(f"[warn] llm triage {provider} failed: {e}")
+    return None
 
 
 async def _await_quietly(task):

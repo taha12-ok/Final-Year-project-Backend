@@ -21,7 +21,7 @@ PROVIDERS: Dict[str, Dict[str, str]] = {
         "base": "https://api.groq.com/openai/v1",
         "key_env": "GROQ_API_KEY",
         "models_env": "GROQ_MODELS",
-        "default_models": os.getenv("GROQ_MODEL", "openai/gpt-oss-20b") + ",llama-3.3-70b-versatile",
+        "default_models": os.getenv("GROQ_MODEL", "openai/gpt-oss-20b") + ",openai/gpt-oss-120b,llama-3.1-8b-instant",
     },
     "gemini": {
         "base": "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -69,19 +69,46 @@ def chat_order() -> List[Tuple[str, str]]:
 
 
 async def complete(provider: str, model: str, system: str, messages: list,
-                   max_tokens: int = 1400, temperature: float = 0.4, timeout: float = 45) -> str:
+                   max_tokens: int = 1400, temperature: float = 0.4, timeout: float = 45,
+                   retries_on_429: int = 0) -> str:
+    """retries_on_429: wait and retry when the free tier says 'rate limit' (used by the benchmark)."""
+    import asyncio
     import httpx
     p = PROVIDERS[provider]
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        r = await client.post(
-            f"{p['base']}/chat/completions",
-            headers={"Authorization": f"Bearer {key_for(provider)}", "Content-Type": "application/json"},
-            json={"model": model, "messages": [{"role": "system", "content": system}, *messages],
-                  "max_tokens": max_tokens, "temperature": temperature},
-        )
+    for attempt in range(retries_on_429 + 1):
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            r = await client.post(
+                f"{p['base']}/chat/completions",
+                headers={"Authorization": f"Bearer {key_for(provider)}", "Content-Type": "application/json"},
+                json={"model": model, "messages": [{"role": "system", "content": system}, *messages],
+                      "max_tokens": max_tokens, "temperature": temperature},
+            )
+        if r.status_code == 429 and attempt < retries_on_429:
+            try:
+                wait = float(r.headers.get("retry-after", "10"))
+            except ValueError:
+                wait = 10.0
+            await asyncio.sleep(min(max(wait, 2.0), 30.0))
+            continue
         if r.status_code != 200:
             raise RuntimeError(f"{provider}/{model} {r.status_code}: {r.text[:200]}")
         return r.json()["choices"][0]["message"]["content"] or ""
+    raise RuntimeError(f"{provider}/{model} rate limited")
+
+
+async def available_models(provider: str) -> List[str] | None:
+    """Model ids this key can use (GET /models). None if the provider doesn't say."""
+    import httpx
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            r = await client.get(f"{PROVIDERS[provider]['base']}/models",
+                                 headers={"Authorization": f"Bearer {key_for(provider)}"})
+        if r.status_code != 200:
+            return None
+        ids = [m.get("id", "") for m in r.json().get("data", [])]
+        return [i.split("/", 1)[1] if i.startswith("models/") else i for i in ids]
+    except Exception:
+        return None
 
 
 async def chat(system: str, messages: list) -> Tuple[str, str]:

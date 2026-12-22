@@ -130,14 +130,27 @@ def rule_baseline(triage_fn) -> Dict[str, Any]:
     return {"target": "rule-based keywords (no AI)", "summary": s, "rows": rows}
 
 
-STATE: Dict[str, Any] = {"status": "idle", "progress": 0, "total": 0, "results": [], "started_at": None,
+STATE: Dict[str, Any] = {"status": "idle", "progress": 0, "total": 0, "results": [], "skipped": [], "started_at": None,
                          "finished_at": None, "error": None}
 
 
-async def run(targets=None, delay_s: float = 2.2, triage_fn=None) -> Dict[str, Any]:
+async def run(targets=None, delay_s: float = 3.0, triage_fn=None) -> Dict[str, Any]:
     targets = targets or llm.targets()
     STATE.update(status="running", progress=0, total=len(targets) * len(CASES), results=[],
-                 started_at=time.time(), finished_at=None, error=None)
+                 started_at=time.time(), finished_at=None, error=None, skipped=[])
+    # Drop models this key cannot use (e.g. a retired Groq model) instead of scoring 40 errors.
+    avail_cache: Dict[str, Any] = {}
+    kept = []
+    for provider, model in targets:
+        if provider not in avail_cache:
+            avail_cache[provider] = await llm.available_models(provider)
+        av = avail_cache[provider]
+        if av is not None and model not in av:
+            STATE["skipped"].append(f"{provider}/{model} (not available for this API key)")
+        else:
+            kept.append((provider, model))
+    targets = kept
+    STATE["total"] = len(targets) * len(CASES)
     try:
         if triage_fn:
             STATE["results"].append(rule_baseline(triage_fn))
@@ -147,7 +160,7 @@ async def run(targets=None, delay_s: float = 2.2, triage_fn=None) -> Dict[str, A
                 t0 = time.time()
                 try:
                     reply = await llm.complete(provider, model, PROMPT, [{"role": "user", "content": c["msg"]}],
-                                               max_tokens=300, temperature=0, timeout=40)
+                                               max_tokens=600, temperature=0, timeout=40, retries_on_429=3)
                     p = _parse(reply); err = None
                 except Exception as e:
                     p = {"urgency": "", "screening": ""}; err = str(e)[:160]

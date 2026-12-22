@@ -98,14 +98,22 @@ This compares *chat models*. It is separate from the image models above. Groq, G
   - speed
 - **How to run it:** Admin → "AI models" → Run comparison, once the keys are set.
 
-The baseline is already measured (no AI, keyword rules only):
+Live run on 22 Dec 2026 (admin panel, production backend):
 
-| Method | Urgency accuracy | Emergency recall |
-|---|---|---|
-| Keyword rules only | 50.0% | 41.7% (5/12) |
-| Groq / Gemini / combined | run in admin panel | run in admin panel |
+| Method | Urgency accuracy | Emergency recall (12 cases) | Scan suggestion | Failed calls | Avg time |
+|---|---|---|---|---|---|
+| Keyword rules only (no AI) | 50.0% | 41.7% (5/12) | — | 0 | — |
+| Groq `openai/gpt-oss-20b` | 42.5%* | 75.0% | 45.0%* | 21/40 (rate limit 429) | 0.2 s |
+| Groq `llama-3.3-70b-versatile` | — | — | — | 40/40 (model no longer offered) | — |
+| **Gemini `gemini-2.5-flash`** | **85.0%** | **100% (12/12)** | **97.5%** | 0 | 2.0 s |
+| Website badge = max(keywords, Gemini) | 85.0% | 100% | — | 0 | — |
 
-Because keywords alone missed 7 of 12 emergencies (for example "trouble breathing, lips blue" and "I want to end my life"), the chat badge now shows **the more urgent of the keyword rules and the AI's urgency check**.
+\* Groq's free tier rate-limited half of the requests, so its row mostly measures the limit, not the model. The benchmark now waits and retries on rate limits, and skips models the key can't use. Re-run it after the next redeploy for a clean Groq number.
+
+**What the numbers say**
+- Gemini never missed an emergency. Its 6 mistakes were all "too careful": a see-a-doctor case called an emergency, for example a deformed wrist or a first seizure. For a screening tool, that is the safer kind of mistake.
+- Keyword rules alone are not safe enough. They missed 7 of 12 emergencies.
+- Decision: the urgency badge now asks **Gemini first** (`LLM_TRIAGE_PROVIDER`, default `gemini`), with Groq as fallback. The chat reply itself still uses `LLM_PROVIDER` (Groq by default), with Gemini as fallback.
 
 ## 7. What would improve the numbers (future work)
 1. **Train on more than one source.** Add FracAtlas to fracture training, and use several kidney CT datasets with a patient-level split. This needs the Kaggle retraining notebook (GPU).
