@@ -6,22 +6,39 @@ If the check fails, no result is produced and the user is told what the image lo
 
 - Rules: P(own type) ≥ 0.5 → result. Between the reject line and 0.5 → result with a caution banner. Below the reject line → rejected. The reject line is 0.1 for fracture and 0.3 for brain/kidney.
 - Training: ~1,650 images. Held-out test: ~980 different images, 7 classes, from public datasets (see `tools/scan_check/README.md`).
-- The test was run through the real backend code path (`tools/scan_check/e2e.py`), with the int8 ONNX models used in production.
+- Fracture and kidney were refitted for the v5 models (22 Dec 2026) with 450 and 550 extra correct scans from the hospitals in v5 training. Source: `tools/evaluation/v5_site_files.py`, with the int8 models and the backend's preprocessing. The colour/noise guard that runs first is not part of these numbers.
+- Brain is unchanged. It was tested through the real backend code path (`tools/scan_check/e2e.py`).
 
 ## Held-out results
 
 | Analyzer | Correct scan: result shown | Correct scan: rejected | Chest X-ray rejected | Other wrong scans rejected |
 |---|---|---|---|---|
-| Fracture (bone X-ray) | 96.6% (93.6% clean + 3.0% with caution) | 3.4% | 97.5% (2.5% caution) | brain/kidney/fundus/skin 100%, mammogram 98% |
+| Fracture (bone X-ray) | 99.7% (99.0% clean + 0.7% with caution) | 0.3% | 99.4% (0.6% caution) | 100% |
 | Brain MRI | 100% | 0% | 100% | bone 98.7%, kidney/fundus/skin 100%, mammogram 99% |
-| Kidney CT | 100% | 0% | 99.4% | bone/fundus/mammo/skin 100%, brain 96% |
+| Kidney CT | 100% | 0% | 98.1% (1.9% pass) | bone 99.7%, brain 98%, fundus/mammogram/skin 100% |
+
+## Correct scans, hospital by hospital
+
+The test images of the v5 models, all of the correct type. The last column shows the same check fitted without that hospital, which is the best guess for a new one.
+
+| Analyzer | Source | n | Rejected | Rejected if this hospital was not used for the check |
+|---|---|---|---|---|
+| Fracture | FracAtlas | 901 | 0.1% | 0.9% (and 19.3% with caution) |
+| Fracture | GRAZPEDWRI-DX | 690 | 0% | 0% |
+| Fracture | Multi-Region | 417 | 0.2% | 0.2% |
+| Fracture | KAUH (never used in training) | 1,211 | 0.1% | 0.1% |
+| Kidney | Dhaka | 971 | 1.9% | 4.5% |
+| Kidney | Iraq | 352 | 0% | 1.1% |
+| Kidney | Yildirim | 364 | 0% | 0.3% |
+| Kidney | KiTS19 | 221 | 0% | **96.8%** |
 
 The demo images on the site (`test-*.png`) all pass on their own analyzer. Every demo image of a different type is rejected: chest, eye, breast and skin images on all three analyzers, and each demo scan on the other two analyzers.
 
-The table was measured with a 0.1 reject line on every analyzer. Brain and kidney now use 0.3. Their correct scans all scored at least 0.5, so the stricter line rejects at least as many wrong scans and no correct scans in this test.
+The brain row was measured with a 0.1 reject line. Brain now uses 0.3. Its correct scans all scored at least 0.5, so the stricter line rejects at least as many wrong scans and no correct scans in this test. Fracture and kidney were measured with the lines in use.
 
 ## Known limits (for the report)
 
-- The 3.4% of bone X-rays that are rejected are almost all shoulder/upper-arm films where the chest fills the picture (FracAtlas). The model sees them as chest X-rays.
+- **A kidney CT from a hospital with a very different scan style can be rejected even though it is correct.** Without KiTS19 images in the fit, 97% of the KiTS19 scans were rejected.
+- 3 of 160 chest X-rays pass the kidney check.
 - The check only knows the 7 image types above. Something very different (for example a grayscale document scan) is not guaranteed to be rejected, although the colour/noise guard still runs first.
 - The test sets are public datasets, so the numbers can differ on images from other hospitals or phones.
